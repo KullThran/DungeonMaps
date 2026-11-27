@@ -17,6 +17,8 @@
 ## AddonCompartmentFunc: DungeonMaps_OnAddonCompartmentClick
 ## Category: Map & Minimap
 ## IconTexture: Interface\AddOns\DungeonMaps\Media\MinimapIcon
+## X-Curse-Project-ID: 1834246
+## X-Wago-ID: rNkgaONa
 
 Data\Maps.lua
 Data\Previews.lua
