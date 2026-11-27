@@ -12,6 +12,7 @@ ns.Canvas = Canvas
 
 local TILE = 533.3333
 local CLAMP = "CLAMPTOBLACKADDITIVE"
+local BG_R, BG_G, BG_B = 20 / 255, 16 / 255, 13 / 255   -- fondo del mapa (el de las miniaturas)
 
 -- Coloca una textura como paralelogramo: centro (dx, dy) en píxeles desde el centro del
 -- marco (y hacia abajo); ax, ay = eje de las columnas de la imagen (s) y bx, by = eje de
@@ -70,9 +71,17 @@ function Canvas.New(parent, style)
   self.ox, self.oy = 0, 0 -- yarda de pantalla en el centro del marco
   self.rot = 0            -- rotación del mapa (rad, horaria) para minimapa giratorio
   self.terrain, self.quads, self.lines, self.portals = {}, {}, {}, {}
+  self.extRects = {}
   self.zFilter = nil
   self.alpha = 1
   return self
+end
+
+-- opacidad de lo que no es la instancia (opción exteriorAlpha: 0,1 a 1; 1 = sin atenuar)
+function Canvas:ExteriorAlpha()
+  local v = tonumber(ns.db and ns.db.exteriorAlpha) or 0.35
+  if v < 0.1 then v = 0.1 elseif v > 1 then v = 1 end
+  return v
 end
 
 -- colores reales del juego, sin filtros, en todos los estilos
@@ -90,6 +99,9 @@ function Canvas:SetMap(map)
   self.poolQ = self.poolQ or {}
   self.poolL = self.poolL or {}
   self.poolP = self.poolP or {}
+  self.poolE = self.poolE or {}
+  for _, r in ipairs(self.extRects or {}) do r.tex:Hide(); table.insert(self.poolE, r.tex) end
+  self.extRects = {}
   for _, pt in ipairs(self.portals or {}) do pt.tex:Hide(); table.insert(self.poolP, pt.tex) end
   for _, t in ipairs(self.terrain) do t.tex:Hide(); table.insert(self.poolT, t.tex) end
   for _, q in ipairs(self.quads) do q.tex:Hide(); table.insert(self.poolQ, q.tex) end
@@ -109,7 +121,16 @@ function Canvas:SetMap(map)
     tex:SetRotation(0)
     tint(tex, self.style)
     tex:SetAlpha(1)
-    self.terrain[#self.terrain + 1] = { tex = tex, x = t[2], y = t[3] }
+    self.terrain[#self.terrain + 1] = { tex = tex, x = t[2], y = t[3], ext = t[4] == 1 }
+  end
+  -- celdas exteriores de las teselas mixtas: velo del color del fondo encima de todo
+  for _, e in ipairs(map.ext or {}) do
+    local tex = table.remove(self.poolE) or f:CreateTexture(nil, "ARTWORK", nil, 7)
+    tex:SetDrawLayer("ARTWORK", 7)
+    tex:SetTexture("Interface\\Buttons\\WHITE8X8", CLAMP, CLAMP)   -- recortable al girar el minimapa
+    tex:SetVertexColor(BG_R, BG_G, BG_B)
+    if self.mask then pcall(tex.AddMaskTexture, tex, self.mask) end
+    self.extRects[#self.extRects + 1] = { tex = tex, x = e[1], y = e[2], w = e[3], h = e[4] }
   end
   for i, q in ipairs(map.quads or {}) do
     local tex = table.remove(self.poolQ) or f:CreateTexture(nil, "ARTWORK")
@@ -122,7 +143,7 @@ function Canvas:SetMap(map)
     local phi = -q[6]
     local c, s = cos(phi), sin(phi)
     self.quads[#self.quads + 1] = { tex = tex, x = q[2], y = q[3], w = q[4], h = q[5], ang = q[6],
-      bx = q[4] * c, by = q[4] * s, ax = -q[5] * s, ay = q[5] * c, z0 = q[7], z1 = q[8] }
+      bx = q[4] * c, by = q[4] * s, ax = -q[5] * s, ay = q[5] * c, z0 = q[7], z1 = q[8], ext = q[9] == 1 }
   end
 end
 
@@ -135,6 +156,7 @@ function Canvas:SetMask(mask)
   for _, t in ipairs(self.terrain) do apply(t.tex) end
   for _, q in ipairs(self.quads) do apply(q.tex) end
   for _, pt in ipairs(self.portals) do apply(pt.tex) end
+  for _, r in ipairs(self.extRects or {}) do apply(r.tex) end
   self.mask = mask
 end
 
@@ -173,6 +195,7 @@ function Canvas:Layout()
   local reach = sqrt(W * W + H * H) / 2
   local sc = self.scale
   local rot = self.rot
+  local dim = self:ExteriorAlpha()
 
   for _, t in ipairs(self.terrain) do
     local dx, dy = self:Project(t.x, t.y)
@@ -191,6 +214,7 @@ function Canvas:Layout()
         -- columnas -> este (L,0), filas -> sur (0,L), rotados con el mapa
         placeAffine(t.tex, f, dx, dy, L * c, L * s, -L * s, L * c)
       end
+      t.tex:SetAlpha(t.ext and dim or 1)
       t.tex:Show()
     end
   end
@@ -218,8 +242,27 @@ function Canvas:Layout()
       else
         placeAffine(q.tex, f, dx, dy, ax, ay, bx, by)
       end
-      q.tex:SetAlpha(self.alpha * wgt)
+      q.tex:SetAlpha(self.alpha * wgt * (q.ext and dim or 1))
       q.tex:Show()
+    end
+  end
+
+  -- velo sobre las celdas exteriores de las teselas mixtas (alpha 1 - dim: igual que atenuarlas)
+  for _, r in ipairs(self.extRects) do
+    local dx, dy = self:Project(r.x + r.w / 2, r.y + r.h / 2)
+    local half = (r.w > r.h and r.w or r.h) * sc * 0.75
+    if dim >= 1 or abs(dx) - half > reach or abs(dy) - half > reach then
+      r.tex:Hide()
+    else
+      local ax, ay, bx, by = r.w * sc, 0, 0, r.h * sc
+      if rot ~= 0 then
+        local c, s = self.rc, self.rs
+        ax, ay = ax * c, ax * s
+        bx, by = -by * s, by * c
+      end
+      placeAffine(r.tex, f, dx, dy, ax, ay, bx, by)
+      r.tex:SetAlpha(1 - dim)
+      r.tex:Show()
     end
   end
 

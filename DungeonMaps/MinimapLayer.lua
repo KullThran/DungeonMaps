@@ -57,6 +57,7 @@ local function onUpdate()
     canvas.frame:Hide()
     ns.Allies.HideAll("mini")
     ns.Bosses.HideAll("mini")
+    ns.ZoneLayer.HideAll("mini")
     local facing = Call(GetPlayerFacing)
     needle:SetRotation(rotating and 0 or (facing or heading or 0))
     info:SetText(ns.db.miniLabel and ns.Locator.Status() or "")
@@ -72,6 +73,7 @@ local function onUpdate()
   canvas.alpha = ns.db.miniAlpha or 0.9
   canvas.rot = (rotating and heading) or 0
   canvas:Layout()
+  ns.ZoneLayer.Draw("mini", canvas, x, y, z)
   ns.Bosses.Draw("mini", holder, canvas, holder:GetFrameLevel() + 3, not minimapIsSquare())
   ns.Allies.Draw("mini", holder, canvas, (not minimapIsSquare()) and mask or nil)
 
@@ -99,3 +101,6 @@ function M.Refresh()
 end
 
 function M.IsActive() return active end
+
+-- lienzo del minimapa (para las pruebas)
+function M.Canvas() return canvas end

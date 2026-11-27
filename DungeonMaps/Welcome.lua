@@ -10,10 +10,11 @@ local T = ns.T
 local W = {}
 ns.Welcome = W
 
-local WIDTH, HEIGHT = 680, 740
+local WIDTH, HEIGHT = 680, 880
+local NOTICE_W, NOTICE_H = 420, 300
 local TITLED = "Interface\\AddOns\\DungeonMaps\\Media\\IconTitled"
-local frame
-local offered = false
+local frame, notice
+local offered, noticeOffered = false, false
 
 local function close()
   if frame then frame:Hide() end
@@ -34,7 +35,12 @@ local function build()
   f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", function(self) self:StartMoving() end)
   f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-  f:SetScript("OnHide", function() ns.db.welcomed = true end)
+  f:SetScript("OnHide", function()
+    ns.db.welcomed = true
+    -- la bienvenida explica lo de compartir: ya cuenta como aviso visto
+    ns.db.shareNoticeSeen = true
+    ns.Contribute.SetSharing(ns.db.shareBosses)
+  end)
   f:Hide()
   if UISpecialFrames then table.insert(UISpecialFrames, "DungeonMapsWelcome") end
   UI.dress(f)
@@ -78,6 +84,11 @@ local function build()
   col:Header(T("welcome_allies_title"))
   col:Text(T("welcome_allies"), UI.INK)
   col:Text(T("welcome_options"))
+  -- compartir jefes: opcional, marcado por defecto, y diciendo qué se envía
+  col:Header(T("share_title"))
+  col:Check(T("share_check"), nil, function() return ns.db.shareBosses ~= false end,
+    function(v) ns.Contribute.SetSharing(v) end)
+  col:Text(T("share_note"), UI.INK)
 
   local ok = UI.button(f, T("welcome_ok"), close, 200)
   ok:SetPoint("BOTTOMRIGHT", f, "BOTTOM", -8, 26)
@@ -100,6 +111,55 @@ function W.Reset()
 end
 
 function W.IsShown() return frame and frame:IsShown() or false end
+
+-- Aviso único de compartir jefes, para quien ya vio la bienvenida antes de que existiera
+local function buildNotice()
+  local UI = ns.UI
+  local f = CreateFrame("Frame", "DungeonMapsShareNotice", UIParent)
+  notice = f
+  f:SetSize(NOTICE_W, NOTICE_H)
+  f:SetPoint("CENTER", 0, 40)
+  f:SetFrameStrata("DIALOG")
+  f:SetFrameLevel(40)
+  f:SetToplevel(true)
+  f:SetClampedToScreen(true)
+  f:EnableMouse(true)
+  f:SetMovable(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+  f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+  f:SetScript("OnHide", function()
+    ns.db.shareNoticeSeen = true
+    ns.Contribute.SetSharing(ns.db.shareBosses)
+  end)
+  f:Hide()
+  if UISpecialFrames then table.insert(UISpecialFrames, "DungeonMapsShareNotice") end
+  UI.dress(f)
+  local body = CreateFrame("Frame", nil, f)
+  body:SetPoint("TOPLEFT", 30, -24)
+  body:SetPoint("BOTTOMRIGHT", -30, 64)
+  local col = UI.column(body, 0, NOTICE_W - 60)
+  col:Header(T("share_title"))
+  col:Check(T("share_check"), nil, function() return ns.db.shareBosses ~= false end,
+    function(v) ns.Contribute.SetSharing(v) end)
+  col:Text(T("share_note"), UI.INK)
+  local ok = UI.button(f, T("welcome_ok"), function() f:Hide() end, 200)
+  ok:SetPoint("BOTTOM", f, "BOTTOM", 0, 22)
+end
+
+function W.OfferShareNotice()
+  if noticeOffered or not ns.db or not ns.db.welcomed or ns.db.shareNoticeSeen then return end
+  noticeOffered = true
+  C_Timer.After(6, function()
+    if InCombatLockdown and InCombatLockdown() then
+      noticeOffered = false   -- se volverá a intentar en la próxima entrada al mundo
+      return
+    end
+    if ns.db.shareNoticeSeen then return end
+    if not notice then buildNotice() end
+    notice:Show()
+  end)
+end
 
 -- La primera vez: unos segundos después de entrar al mundo y fuera de combate
 function W.Offer()

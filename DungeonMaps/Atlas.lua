@@ -28,6 +28,7 @@ local entries = {}          -- { id, map, name, kind, search, card, gcard }
 local filter, query = "all", ""
 local selected
 local canvas, mapArea, marker, arrow, scaleBar, scaleText, mapTitle, mapSub
+local bossList
 local foot = {}
 local trail, trailDots = {}, {}
 local follow = true
@@ -522,7 +523,7 @@ end
 local function fitMap()
   local map = canvas.map
   if not map then return end
-  local b = map.bounds
+  local b = map.focus or map.bounds   -- la parte propia de la instancia, sin el exterior
   local aw, ah = mapArea:GetWidth() or 600, mapArea:GetHeight() or 400
   canvas.ox, canvas.oy = (b[1] + b[3]) / 2, (b[2] + b[4]) / 2
   canvas.scale = math.min(aw / math.max(10, b[3] - b[1]), ah / math.max(10, b[4] - b[2])) * 0.92
@@ -558,6 +559,7 @@ local function buildViewer(parent)
   outline(edgeF, BRONZE[1], BRONZE[2], BRONZE[3], 0.9, "OVERLAY")
   canvas = ns.Canvas.New(mapArea, "paper")
   canvas.frame:SetAllPoints(mapArea)
+  bossList = ns.BossList.Attach(mapArea, "paper")
   mapArea.dots = CreateFrame("Frame", nil, mapArea)
   mapArea.dots:SetAllPoints(mapArea)
   mapArea.dots:SetFrameLevel(canvas.frame:GetFrameLevel() + 3)
@@ -706,7 +708,10 @@ local function pointInQuad(px, py, r)
 end
 
 local function roomName(map, x, y, z)
-  -- los nombres internos de las salas solo están en inglés
+  -- subzona de los datos del cliente (Data/Zones.lua), en tu idioma
+  local area = ns.ZoneLayer.Current(selected, x, y, z)
+  if area then return ns.ZoneLayer.Name(selected, area) end
+  -- si no, los nombres internos de las salas, que solo están en inglés
   if ns.LOCALE ~= "enUS" then return nil end
   local best, bestVol
   for _, r in ipairs(map.rooms or {}) do
@@ -722,6 +727,17 @@ local function roomName(map, x, y, z)
 end
 
 local lastTrailX, lastTrailY
+-- lienzo y lista de jefes del atlas (para las pruebas)
+function A.Canvas() return canvas end
+function A.BossList() return bossList end
+
+-- clic en un jefe de la lista: el mapa se centra en él y deja de seguirte
+local function pickBoss(x, y)
+  canvas.ox, canvas.oy = x, y
+  follow = false
+  A.Redraw()
+end
+
 function A.Redraw()
   if not (viewer and viewer:IsVisible() and canvas.map) then return end
   local live = hereID and hereID == selected
@@ -750,7 +766,9 @@ function A.Redraw()
     end
   end
   canvas:Layout()
+  if live and fixed then ns.ZoneLayer.Draw("paper", canvas, x, y, z) else ns.ZoneLayer.Draw("paper", canvas) end
   ns.Bosses.Draw("paper", mapArea, canvas, canvas.frame:GetFrameLevel() + 1)
+  ns.BossList.Update(bossList, selected, pickBoss)
   if live then ns.Allies.Draw("paper", mapArea.dots, canvas) else ns.Allies.HideAll("paper") end
 
   local n = 0

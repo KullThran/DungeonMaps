@@ -2,7 +2,7 @@
 local ADDON, ns = ...
 
 ns.NAME = "Dungeon Maps"
-ns.VERSION = "1.1.0"
+ns.VERSION = "1.2.0"
 
 -- Los datos (Data/*.lua) se cargan antes; si faltan, el addon sigue funcionando sin mapas
 ns.Maps = ns.Maps or {}
@@ -50,6 +50,21 @@ end
 -- Mundo (X norte, Y oeste) <-> pantalla del mapa (x este, y sur), en yardas
 function ns.WorldToScreen(X, Y) return -Y, -X end
 function ns.ScreenToWorld(x, y) return -y, -x end
+
+-- ¿Cae el punto sobre la geometría del mapa? Sobre una pieza (en planta y altura) o sobre una
+-- tesela de terreno: la misma regla que inside() de tools/find_bosses.py
+function ns.MapContains(map, x, y, z)
+  if not (map and x and y) then return false end
+  z = z or 0
+  for _, t in ipairs(map.terrain or {}) do
+    if math.abs(x - t[2]) <= 267 and math.abs(y - t[3]) <= 267 then return true end
+  end
+  for _, q in ipairs(map.quads or {}) do
+    local r = math.max(q[4], q[5]) * 0.75
+    if math.abs(x - q[2]) <= r and math.abs(y - q[3]) <= r and z >= q[7] - 12 and z <= q[8] + 12 then return true end
+  end
+  return false
+end
 
 -- Instancia actual con datos de mapa
 function ns.CurrentInstance()

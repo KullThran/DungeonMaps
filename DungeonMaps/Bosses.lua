@@ -57,7 +57,8 @@ end
 
 ---------------------------------------------------------------------------
 -- Datos de la instancia: lista uniforme de marcas
---   { kind = "boss"/"rare", name, lname, order, enc, at = {{x,y,z}…}, path = {x,y,z,…}|nil, learned }
+--   { kind = "boss"/"rare", name, lname, order, enc, at = {{x,y,z}…}, path = {x,y,z,…}|nil, learned, flags }
+--   flags (datos): bit 1 = posición aproximada, bit 2 = sin localizar (at vacío hasta aprenderlo)
 ---------------------------------------------------------------------------
 local cache = {}
 
@@ -69,11 +70,26 @@ end
 local function build(id)
   local list = {}
   local data = ns.BossData and ns.BossData[id]
+  local learned = learnedFor(id) or {}
   local have = {}
   if data then
     for _, b in ipairs(data.bosses or {}) do
-      list[#list + 1] = { kind = "boss", enc = b[1], order = b[2], name = b[3], lname = b[4], at = b[5], path = b[6] or nil,
-        display = b[7] }
+      local m = { kind = "boss", enc = b[1], order = b[2], name = b[3], lname = b[4], at = b[5] or {}, path = b[6] or nil,
+        display = b[7], flags = b[8] or 0 }
+      local l = learned[b[1]]
+      if #m.at == 0 and type(l) == "table" and l[1] and l[2] then
+        -- sin sitio en los datos: el aprendido en el juego (o recibido) ocupa su lugar
+        m.at, m.learned = { { l[1], l[2], l[3] or 0 } }, true
+        if (not m.display or m.display == 0) and l[5] then m.display = l[5] end
+      end
+      if #m.at == 0 and ns.Contribute and ns.Contribute.Consensus then
+        -- si no, lo que han reunido varios jugadores (aportaciones)
+        local cx, cy, cz = ns.Contribute.Consensus(id, b[1])
+        if cx then m.at, m.fromPlayers = { { cx, cy, cz or 0 } }, true end
+      end
+      m.approx = m.flags % 2 == 1 and not m.learned and not m.fromPlayers
+      m.unlocated = #m.at == 0
+      list[#list + 1] = m
       have[b[1]] = true
     end
     for _, r in ipairs(data.rares or {}) do
@@ -81,7 +97,7 @@ local function build(id)
         display = r[6] }
     end
   end
-  for enc, l in pairs(learnedFor(id) or {}) do
+  for enc, l in pairs(learned) do
     if not have[enc] and type(l) == "table" and l[1] and l[2] then
       local portraits = data and data.portraits
       list[#list + 1] = { kind = "boss", enc = enc, name = l[4] or "?", at = { { l[1], l[2], l[3] or 0 } }, learned = true,
@@ -92,13 +108,18 @@ local function build(id)
   return list
 end
 
+-- olvida la lista de un mapa (o de todos) para rehacerla con lo aprendido o recibido
+function B.Invalidate(id)
+  if id then cache[id] = nil else wipe(cache) end
+end
+
 function B.List(id)
   if not id then return {} end
   return cache[id] or build(id)
 end
 
 local function hasSpot(id, enc)
-  for _, m in ipairs(B.List(id)) do if m.enc == enc then return true end end
+  for _, m in ipairs(B.List(id)) do if m.enc == enc and m.at and #m.at > 0 then return true end end
   return false
 end
 
@@ -189,6 +210,8 @@ local function onEncounterStart(enc, name)
   store(id, enc, x, y, z, name, display)
   pending[#pending + 1] = { id, enc, x, y, z, name, display }
   ns.Print(T("boss_learned", name))
+  -- mazmorras propias de Forever: también a las aportaciones (si el jugador lo permite)
+  if ns.Contribute then ns.Contribute.OnLearned(id, enc, x, y, z, display) end
 end
 
 local function onMessage(prefix, text, _, sender)
@@ -258,6 +281,8 @@ local function tooltipFor(self)
   if #m.at > 1 then GameTooltip:AddLine(T("spots", #m.at), 0.7, 0.7, 0.7, true) end
   if m.path then GameTooltip:AddLine(T("patrol_tip"), 0.7, 0.85, 1, true) end
   if m.learned then GameTooltip:AddLine(T("learned_tip"), 0.7, 0.7, 0.7, true) end
+  if m.approx then GameTooltip:AddLine(T("boss_approx"), 0.7, 0.7, 0.7, true) end
+  if m.fromPlayers then GameTooltip:AddLine(T("boss_from_players"), 0.7, 0.7, 0.7, true) end
   GameTooltip:Show()
 end
 

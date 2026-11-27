@@ -34,6 +34,7 @@ local SCREEN_FIT, GLIDE = 0.95, 0.15
 
 local frame, panel, category, current
 local pages, tabs, controls = {}, {}, {}
+local fill = {}   -- pestaña -> { alto usado por la columna más larga, alto de la página }
 
 ---------------------------------------------------------------------------
 -- Aplicar cambios
@@ -41,7 +42,8 @@ local pages, tabs, controls = {}, {}, {}
 local function apply(key)
   if key == "minimap" or key == "miniAlpha" or key == "miniLabel" then ns.MinimapLayer.Refresh()
   elseif key == "worldMap" or key == "floors" then ns.WorldMapLayer.Update()
-  elseif key == "portals" then ns.MinimapLayer.Refresh(); ns.WorldMapLayer.Update()
+  elseif key == "portals" or key == "exteriorAlpha" or key == "zoneBorders" then
+    ns.MinimapLayer.Refresh(); ns.WorldMapLayer.Update()
   elseif key == "locate" then ns.Refresh()
   elseif key == "bosses" then ns.WorldMapLayer.RefreshLabels()
   elseif key == "minimapButton" then ns.MinimapButton.Refresh()
@@ -158,6 +160,7 @@ local function check(parent, text, tip, get, set, key, width)
   b:SetScript("OnLeave", function() hover = false; paint() end)
   tooltip(b, tip and text, tip)
   b.refresh = paint
+  function b:GetChecked() return get() and true or false end
   controls[#controls + 1] = b
   paint()
   return b
@@ -206,6 +209,7 @@ end
 
 -- opción numérica: nombre, valor y deslizador
 local function numeric(parent, text, key, lo, hi, step, fmt, width)
+  local show = type(fmt) == "function" and fmt or function(v) return fmt:format(v) end
   local f = CreateFrame("Frame", nil, parent)
   f:SetSize(width or 300, 46)
   local name = label(f, 14, INK)
@@ -215,14 +219,14 @@ local function numeric(parent, text, key, lo, hi, step, fmt, width)
   value:SetPoint("TOPRIGHT")
   local s = slider(f, (width or 300) - 8, lo, hi, step, function(v)
     ns.db[key] = math.max(lo, math.min(hi, v))
-    value:SetText(fmt:format(ns.db[key]))
+    value:SetText(show(ns.db[key]))
     apply(key)
   end)
   s:SetPoint("BOTTOMLEFT", 4, 2)
   f.refresh = function()
     local v = ns.db[key] or lo
     s.Sync(v)
-    value:SetText(fmt:format(v))
+    value:SetText(show(v))
   end
   controls[#controls + 1] = f
   return f
@@ -532,9 +536,8 @@ function BUILD.general(page, L, R)
     function() return db().rares ~= false end, function(v) db().rares = v end, "rares")
   L:Check(T("opt_patrols"), T("opt_patrols_tip"),
     function() return db().patrols ~= false end, function(v) db().patrols = v end, "patrols")
-  L:Header(T("opt_locator"))
-  L:Check(T("opt_locate"), T("opt_locate_tip"),
-    function() return db().locate ~= false end, function(v) db().locate = v end, "locate")
+  L:Check(T("share_check"), T("share_note"),
+    function() return db().shareBosses ~= false end, function(v) ns.Contribute.SetSharing(v) end, "shareBosses")
   L:Header(T("allies_title"))
   L:Check(T("opt_allies"), T("opt_allies_tip"),
     function() return db().allies ~= false end, function(v) db().allies = v end, "allies")
@@ -584,6 +587,11 @@ function BUILD.worldmap(page, L, R)
     function() return db().portals ~= false end, function(v) db().portals = v end, "portals")
   L:Check(T("opt_bosses"), T("opt_bosses_tip"),
     function() return db().bosses ~= false end, function(v) db().bosses = v end, "bosses")
+  L:Check(T("opt_zone_borders"), T("opt_zone_borders_tip"),
+    function() return db().zoneBorders ~= false end, function(v) db().zoneBorders = v end, "zoneBorders")
+  local ext = L:Number(T("opt_exterior"), "exteriorAlpha", 0.1, 1, 0.05,
+    function(v) return ("%d %%"):format(math.floor(v * 100 + 0.5)) end)
+  if ext then tooltip(ext, T("opt_exterior"), T("opt_exterior_tip")) end
   R:Header(T("hint_title"))
   R:Text(T("worldmap_help"))
 end
@@ -595,6 +603,8 @@ function BUILD.minimap(page, L, R)
   L:Check(T("opt_minilabel"), nil,
     function() return db().miniLabel and true or false end, function(v) db().miniLabel = v end, "miniLabel")
   L:Number(T("opt_minialpha"), "miniAlpha", 0.3, 1, 0.05, "%.2f")
+  L:Check(T("opt_zone_borders"), T("opt_zone_borders_tip"),
+    function() return db().zoneBorders ~= false end, function(v) db().zoneBorders = v end, "zoneBorders")
   R:Header(T("opt_minimap_button"))
   R:Check(T("opt_minimap_button"), T("opt_minimap_button_tip"),
     function() return not mmButtonDB().hide end, function(v) mmButtonDB().hide = not v end, "minimapButton")
@@ -925,7 +935,9 @@ local function build()
     else
       page:SetPoint("TOPLEFT", MARGIN, -136)
       page:SetPoint("BOTTOMRIGHT", -MARGIN, 58)
-      BUILD[id](page, column(page, 0, colW), column(page, colW + GAP, colW))
+      local L, R = column(page, 0, colW), column(page, colW + GAP, colW)
+      BUILD[id](page, L, R)
+      fill[id] = { math.max(L.y, R.y), HEIGHT - 136 - 58 }
     end
     pages[id] = page
   end
@@ -1006,4 +1018,10 @@ end
 -- compartimento de addons (botón de addons junto al minimapa)
 function DungeonMaps_OnAddonCompartmentClick(_, btn)
   if btn == "RightButton" then ns.Atlas.Toggle() else O.Toggle() end
+end
+
+-- alto usado por la columna más larga de una pestaña y alto disponible (para las pruebas)
+function O.PageFill(id)
+  local f = fill[id]
+  if f then return f[1], f[2] end
 end

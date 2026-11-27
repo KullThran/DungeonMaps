@@ -25,6 +25,7 @@ local follow = true
 local dragging
 local userHidden = false   -- el jugador eligió ver el mapa del mundo en esta instancia
 local fittedFor
+local bossList, listWait = nil, 0
 
 local STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", "FULLSCREEN_DIALOG" }
 local RANK = {}
@@ -106,7 +107,7 @@ local function iconButton(parent, glyph, onClick, tip)
 end
 
 local function fit(map, live)
-  local b = map.bounds
+  local b = map.focus or map.bounds   -- la parte propia de la instancia, sin el exterior
   local w, h = overlay:GetWidth(), overlay:GetHeight()
   if not w or w <= 0 or not h or h <= 0 then return false end
   canvas.ox, canvas.oy = (b[1] + b[3]) / 2, (b[2] + b[4]) / 2
@@ -162,6 +163,7 @@ local function build()
   bg:SetColorTexture(0.06, 0.055, 0.05, 1)
 
   canvas = ns.Canvas.New(overlay, "world")
+  bossList = ns.BossList.Attach(overlay, "world")
   canvas.frame:SetAllPoints(overlay)
 
   local top = CreateFrame("Frame", nil, overlay)
@@ -273,7 +275,17 @@ function W.OnUpdate()
   if fixed and follow then canvas.ox, canvas.oy = x, y end
   canvas.zFilter = (fixed and ns.db.floors ~= "all") and z or nil
   canvas:Layout()
+  if fixed then ns.ZoneLayer.Draw("world", canvas, x, y, z) else ns.ZoneLayer.Draw("world", canvas) end
   ns.Bosses.Draw("world", overlay, canvas, 3)
+  -- lista de jefes: no hace falta rehacerla en cada fotograma
+  local t = GetTime and GetTime() or 0
+  if t >= listWait then
+    listWait = t + 0.5
+    ns.BossList.Update(bossList, id, function(bx, by)
+      canvas.ox, canvas.oy = bx, by
+      follow = false
+    end)
+  end
   ns.Allies.Draw("world", overlay, canvas)
 
   statusText:SetText(ns.Locator.IsRunning() and ns.Locator.Status() or T("locator_off"))

@@ -1,5 +1,14 @@
 # Dungeon Maps Changelog
 
+## 1.2.0 (2026-11-27)
+- Outside areas dimmed: what surrounds the instance (the open world around a zone copy, rooms that belong to the zone outside) is drawn fainter, so the instance itself stands out. The opacity is in Options › World map, and the map opens framed on the instance instead of the whole surroundings.
+- Subzone borders: glowing light blue lines split the instance into its parts with their names, in your language, and the part you are in is outlined in amber. They show on the world map, the atlas and the minimap (lines only there), and one option turns them off everywhere. The atlas also shows the name of the part you are in.
+- Boss list: next to the map, every boss of the instance in encounter order; defeated ones in grey, the ones not located yet marked as such. Click one to centre the map on it.
+- Every boss of every instance is now listed, also the ones whose position is not known yet. Bosses placed at the centre of their area say so in the tooltip.
+- World bosses in Forever's zone copies: Lord Kazzak in The Tainted Scar and Azuregos in Storm Cliffs.
+- Help complete the maps (optional, on by default): the welcome window has a box to share where the bosses of Forever's new dungeons are. Only the position of those bosses is sent, never your name or where you are; it can be turned off at any time in Options › Bosses and rares. Positions gathered by several players show on everyone's map.
+- Players who already saw the welcome window get a one-time small notice about it.
+
 ## 1.1.0 (2026-11-27)
 - Bosses on the map: every boss of the instance in its place on the world map (M), the minimap and the atlas, with its own portrait in a bronze frame, numbered in encounter order. Defeated bosses turn grey, also those from your raid or dungeon lockout.
 - Rares: rare and rare elite creatures with their portrait in a silver rare border, and every place where they can appear.

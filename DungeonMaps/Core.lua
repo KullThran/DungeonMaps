@@ -17,6 +17,10 @@ local DEFAULTS = {
   bosses = true,       -- bosses en los mapas (interruptor general de bosses, raros y patrullas)
   rares = true,        -- raros
   patrols = true,      -- rutas de patrulla
+  exteriorAlpha = 0.35, -- opacidad de lo que rodea a la instancia (1 = sin atenuar)
+  zoneBorders = true,  -- bordes y nombres de las subzonas
+  shareBosses = true,  -- compartir las posiciones de jefes aprendidas en mazmorras de Forever
+  collector = false,   -- pedir a los demás las posiciones que me faltan (recolector)
   language = "auto",   -- idioma del addon ("auto" = el del juego)
   windowScale = 1,     -- tamaño de la ventana de opciones (50-150 %)
   debug = false,
@@ -64,10 +68,13 @@ events:SetScript("OnEvent", function(_, event, arg1)
     ns.MinimapButton.Init()
     ns.Allies.Init()
     ns.Bosses.Init()
+    ns.Contribute.Init()
     ns.Version.Init()
   elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
     C_Timer.After(1, refresh)
-    if event == "PLAYER_ENTERING_WORLD" then ns.Version.OnLogin(); ns.Welcome.Offer() end
+    if event == "PLAYER_ENTERING_WORLD" then ns.Version.OnLogin(); ns.Contribute.OnLogin()
+      if ns.db.welcomed then ns.Welcome.OfferShareNotice() else ns.Welcome.Offer() end
+    end
   elseif event == "PLAYER_LOGOUT" then
     ns.Locator.Stop() -- devuelve el seguimiento que tuvieras
   end
@@ -100,6 +107,7 @@ local function help()
     { " mode", "help_mode" },
     { " welcome", "help_welcome" },
     { " version", "help_version" },
+    { " collector", "help_collector" },
   }
   for _, r in ipairs(rows) do ns.Print("|cffe8c890/dmaps%s|r %s", r[1], T(r[2])) end
 end
@@ -112,6 +120,7 @@ local ALIAS = {
   capas = "layers", bienvenida = "welcome", ["bienvenido"] = "welcome", intro = "welcome",
   jefes = "bosses", boss = "bosses", raros = "bosses",
   version = "version", ["versión"] = "version", ver = "version", v = "version",
+  colector = "collector", recolector = "collector",
 }
 
 SLASH_DUNGEONMAPS1 = "/dmaps"
@@ -183,9 +192,15 @@ SlashCmdList.DUNGEONMAPS = function(msg)
     -- por si el cliente dibuja mal las teselas giradas: alterna el método de dibujo
     ns.db.rotateMode = (ns.db.rotateMode == "rotation") and "texcoord" or "rotation"
     ns.Print(T("draw_mode", ns.db.rotateMode))
+  elseif cmd == "collector" then
+    ns.db.collector = not ns.db.collector
+    ns.Print(T(ns.db.collector and "collector_on" or "collector_off"))
   elseif cmd == "debug" then
     ns.db.debug = not ns.db.debug
     ns.Print(T("debug", yesno(ns.db.debug)))
+    local s = ns.Contribute.stats
+    ns.Print("aportaciones: enviadas=%d (%d B), recibidas=%d, descartadas=%d, canal=%s",
+      s.sent, s.bytes, s.received, s.dropped, ns.Contribute.noChannel and "no" or "sí")
   else
     local id = findMap(msg)
     if id then ns.Atlas.Show(id) else help() end
