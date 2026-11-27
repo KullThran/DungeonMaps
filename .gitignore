@@ -1,0 +1,13 @@
+# Local development files (not published)
+/.vscode/
+/.claude/
+/.mcp.json
+/docs/
+/tests/
+/tools/
+/research_notes/
+/reports/
+/MinimapPointProbe/
+luac.out
+__pycache__/
+*.pyc

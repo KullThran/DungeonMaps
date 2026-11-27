@@ -1,0 +1,181 @@
+-- Dungeon Maps · arranque, eventos y comandos
+
+local ADDON, ns = ...
+local Call, T = ns.Call, ns.T
+
+local DEFAULTS = {
+  minimap = true,      -- capa en el minimapa
+  miniAlpha = 0.9,
+  miniLabel = false,   -- texto de precisión sobre el minimapa
+  floors = "mine",     -- "mine" o "all"
+  trail = true,
+  portals = true,
+  worldMap = true,     -- mapa de la instancia dentro del mapa del mundo (tecla M)
+  locate = true,
+  allies = true,       -- ver a los aliados que usan Dungeon Maps
+  shareMe = true,      -- compartir mi posición con el grupo
+  language = "auto",   -- idioma del addon ("auto" = el del juego)
+  windowScale = 1,     -- tamaño de la ventana de opciones (50-150 %)
+  debug = false,
+}
+
+local events = CreateFrame("Frame")
+ns.events = events
+
+local function yesno(v) return v and T("yes") or T("no") end
+
+local function refresh()
+  local id, map = ns.CurrentInstance()
+  if id and map and ns.db.locate then
+    ns.Locator.Start(id, map)
+  else
+    ns.Locator.Stop()
+  end
+  ns.MinimapLayer.Refresh()
+  ns.WorldMapLayer.OnInstanceChanged()
+  ns.Atlas.OnInstanceChanged()
+end
+ns.Refresh = refresh
+
+events:RegisterEvent("ADDON_LOADED")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+events:RegisterEvent("PLAYER_LOGOUT")
+events:SetScript("OnEvent", function(_, event, arg1)
+  if event == "ADDON_LOADED" then
+    if arg1 == "Blizzard_WorldMap" then ns.WorldMapLayer.Hook() return end
+    if arg1 == "OpenMap" then ns.WorldMapLayer.RegisterOpenMap() return end
+    if arg1 ~= ADDON then return end
+    DungeonMapsDB = DungeonMapsDB or {}
+    for k, v in pairs(DEFAULTS) do
+      if DungeonMapsDB[k] == nil then DungeonMapsDB[k] = v end
+    end
+    DungeonMapsDB.mapKey = nil -- opción antigua: la tecla M ya no se sustituye
+    ns.db = DungeonMapsDB
+    ns.SetLanguage(ns.db.language)
+    if not next(ns.Maps) then ns.Print(T("no_data")) end
+    ns.WorldMapLayer.Hook()
+    ns.WorldMapLayer.RegisterOpenMap()
+    ns.Options.Init()
+    ns.MinimapButton.Init()
+    ns.Allies.Init()
+    ns.Version.Init()
+  elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+    C_Timer.After(1, refresh)
+    if event == "PLAYER_ENTERING_WORLD" then ns.Version.OnLogin(); ns.Welcome.Offer() end
+  elseif event == "PLAYER_LOGOUT" then
+    ns.Locator.Stop() -- devuelve el seguimiento que tuvieras
+  end
+end)
+
+---------------------------------------------------------------------------
+-- Comandos (en español y en inglés)
+---------------------------------------------------------------------------
+local function findMap(query)
+  query = query:lower()
+  local n = tonumber(query)
+  if n and ns.Maps[n] then return n end
+  for id, m in pairs(ns.Maps) do
+    if m.name:lower():find(query, 1, true) or ns.MapName(m):lower():find(query, 1, true) then return id end
+  end
+end
+
+local function help()
+  local rows = {
+    { "", "help_toggle" },
+    { " <…>", "help_name" },
+    { " options", "help_options" },
+    { " index", "help_index" },
+    { " minimap", "help_minimap" },
+    { " worldmap", "help_worldmap" },
+    { " locate", "help_locate" },
+    { " scale <50-150>", "help_scale" },
+    { " status", "help_status" },
+    { " mode", "help_mode" },
+    { " welcome", "help_welcome" },
+    { " version", "help_version" },
+  }
+  for _, r in ipairs(rows) do ns.Print("|cffe8c890/dmaps%s|r %s", r[1], T(r[2])) end
+end
+
+local ALIAS = {
+  ayuda = "help", indice = "index", ["índice"] = "index", minimapa = "minimap",
+  mapa = "worldmap", mundo = "worldmap", tecla = "worldmap", localizar = "locate",
+  escala = "scale", estado = "status", modo = "mode",
+  opciones = "options", config = "options", opt = "options", ajustes = "options",
+  capas = "layers", bienvenida = "welcome", ["bienvenido"] = "welcome", intro = "welcome",
+  version = "version", ["versión"] = "version", ver = "version", v = "version",
+}
+
+SLASH_DUNGEONMAPS1 = "/dmaps"
+SLASH_DUNGEONMAPS2 = "/dungeonmaps"
+SLASH_DUNGEONMAPS3 = "/mpoint"
+SlashCmdList.DUNGEONMAPS = function(msg)
+  msg = (msg or ""):match("^%s*(.-)%s*$")
+  local cmd, rest = msg:match("^(%S*)%s*(.-)$")
+  cmd = (cmd or ""):lower()
+  cmd = ALIAS[cmd] or cmd
+  if cmd == "" then
+    ns.Atlas.Toggle()
+  elseif cmd == "help" then
+    help()
+  elseif cmd == "layers" then
+    ns.WorldMapLayer.Diagnose()
+  elseif cmd == "welcome" then
+    if rest:lower() == "reset" then
+      ns.Welcome.Reset()
+      ns.Print(T("welcome_reset"))
+    else
+      ns.Welcome.Show()
+    end
+  elseif cmd == "version" then
+    ns.Print(T("version_loaded", ns.Version.Display()))
+  elseif cmd == "options" then
+    ns.Options.Open()
+  elseif cmd == "index" then
+    ns.Atlas.ShowIndex()
+  elseif cmd == "minimap" then
+    ns.db.minimap = not ns.db.minimap
+    ns.MinimapLayer.Refresh()
+    ns.Print(T("minimap_layer", yesno(ns.db.minimap)))
+  elseif cmd == "worldmap" then
+    ns.db.worldMap = not (ns.db.worldMap ~= false)
+    ns.WorldMapLayer.Update()
+    ns.Print(T("world_map", yesno(ns.db.worldMap)))
+  elseif cmd == "locate" then
+    ns.db.locate = not ns.db.locate
+    refresh()
+    ns.Print(T("locator", yesno(ns.db.locate)))
+  elseif cmd == "scale" then
+    local v = tonumber(rest)
+    -- tamaño de la ventana: 0.5-1.5 o 50-150 (%)
+    if v and v > 3 then v = v / 100 end
+    if v and v >= 0.5 and v <= 1.5 then ns.Options.SetScale(v, true) end
+  elseif cmd == "status" then
+    local id, map = ns.CurrentInstance()
+    ns.Print(T("instance", tostring(id), map and ns.MapName(map) or T("no_map_data")))
+    ns.Print(T("locator_state", ns.Locator.IsRunning() and T("running") or T("not_running"), ns.Locator.Status()))
+    ns.Print("%s", ns.Locator.Debug())
+    local d = Call(C_Navigation and C_Navigation.GetDistance)
+    ns.Print(T("nav_distance", tostring(d)))
+    ns.Print("GetPlayerFacing: %s", tostring(Call(GetPlayerFacing)))
+    -- qué está siguiendo el juego ahora (si otro addon fija un punto de ruta, el localizador se pausa)
+    local st = C_SuperTrack
+    if st then
+      local kind, pin = Call(st.GetSuperTrackedMapPin)
+      ns.Print("SuperTrack: top=%s, pin=%s/%s, quest=%s, waypoint=%s",
+        tostring(Call(st.GetHighestPrioritySuperTrackingType)), tostring(kind), tostring(pin),
+        tostring(Call(st.GetSuperTrackedQuestID)), tostring(Call(st.IsSuperTrackingUserWaypoint)))
+    end
+  elseif cmd == "mode" then
+    -- por si el cliente dibuja mal las teselas giradas: alterna el método de dibujo
+    ns.db.rotateMode = (ns.db.rotateMode == "rotation") and "texcoord" or "rotation"
+    ns.Print(T("draw_mode", ns.db.rotateMode))
+  elseif cmd == "debug" then
+    ns.db.debug = not ns.db.debug
+    ns.Print(T("debug", yesno(ns.db.debug)))
+  else
+    local id = findMap(msg)
+    if id then ns.Atlas.Show(id) else help() end
+  end
+end

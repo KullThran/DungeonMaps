@@ -1,0 +1,25 @@
+package-as: DungeonMaps
+
+move-folders:
+  DungeonMaps/DungeonMaps: DungeonMaps
+
+enable-nolib-creation: no
+
+manual-changelog:
+  filename: RELEASE_NOTES.md
+  markup-type: markdown
+
+ignore:
+  - .github
+  - .vscode
+  - .claude
+  - media
+  - docs
+  - tests
+  - tools
+  - README.md
+  - RELEASE_NOTES.md
+  - DungeonMaps/README.md
+  - "*.ps1"
+  - "*.py"
+  - "*.out"

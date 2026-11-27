@@ -1,0 +1,488 @@
+-- Dungeon Maps · Localizador
+--
+-- Dentro de instancias el juego no da coordenadas, pero el sistema de navegación sí
+-- informa de la distancia al objetivo que sigues. Seguimos por turnos puntos de vuelo
+-- cuya posición conocemos (Data\Anchors.lua) y fusionamos esas distancias con un
+-- filtro de Kalman extendido. Estado: X, Y, Z (yardas de mundo) y velocidad VX, VY.
+
+local _, ns = ...
+local Call, IsSecret = ns.Call, ns.IsSecret
+local sqrt, atan2, abs, max, min, exp, pi = math.sqrt, math.atan2, math.abs, math.max, math.min, math.exp, math.pi
+local T = ns.T
+
+local L = {}
+ns.Locator = L
+
+-- Ajustes del filtro
+local ACTIVE = 8            -- anclas en rotación
+local SETTLE = 0.12         -- s de espera tras cambiar de ancla
+local TIMEOUT = 0.9         -- s sin lectura válida = fallo
+local TIMEOUT_ZERO = 0.3    -- s si el juego devuelve 0 (ancla sin ruta)
+local DEAD_AFTER = 2        -- fallos seguidos sin ninguna lectura buena = ancla muerta
+local Z_PULL = 0.35         -- fuerza con la que la altura se ajusta a las salas bajo tus pies
+local R_RANGE = 1.5 ^ 2     -- varianza de la medida (yd²)
+local Q_ACCEL = 40          -- ruido de aceleración horizontal (yd²/s³)
+local Q_Z = 6               -- deriva vertical (yd²/s)
+local GATE = 4              -- puerta de innovación (sigmas) una vez convergido
+local MAX_SPEED = 60
+local FIX_SIGMA = 10        -- sigma horizontal máxima para considerar la posición fiable
+local MIN_UPDATES = 5
+local REJECTS_TO_RESET = 8
+-- Suavizado de lo que se dibuja (no afecta al filtro): constantes de tiempo en segundos
+local SMOOTH_MOVING = 0.16    -- en marcha: sigue de cerca la predicción con velocidad
+local SMOOTH_STILL = 0.55     -- quieto: absorbe el ruido de las medidas
+local SMOOTH_HEADING = 0.12
+local SNAP_DIST2 = 25 ^ 2     -- saltos mayores (reajuste del filtro) se aplican sin suavizar
+
+local PIN_TYPE = (Enum and Enum.SuperTrackingMapPinType and Enum.SuperTrackingMapPinType.TaxiNode) or 2
+local TRACK_MAPPIN = (Enum and Enum.SuperTrackingType and Enum.SuperTrackingType.MapPin) or 6
+
+-- Estado del filtro
+local s = { 0, 0, 0, 0, 0 }
+local P
+local lastPredict
+local updates, rejects = 0, 0
+
+-- Estado de la rotación de anclas
+local running, mapID = false, nil
+local active, pool, byId = {}, {}, {}
+local idx, current, previous = 1, nil, nil
+local switchAt, baseline = 0, nil
+local blockedUntil = 0
+local status = T("stopped")
+local paused = false
+local dispX, dispY, dispH, dispT
+local saved
+local heading
+local moving = false
+local roomsMap               -- salas de la instancia actual (para ajustar la altura)
+local continentScore = {}    -- éxitos - fallos por continente de las anclas
+
+local driver = CreateFrame("Frame")
+driver:Hide()
+
+---------------------------------------------------------------------------
+-- Álgebra mínima 5x5
+---------------------------------------------------------------------------
+local function diag(a, b, c, d, e)
+  return {
+    { a, 0, 0, 0, 0 }, { 0, b, 0, 0, 0 }, { 0, 0, c, 0, 0 }, { 0, 0, 0, d, 0 }, { 0, 0, 0, 0, e },
+  }
+end
+
+local function predict(now)
+  local dt = lastPredict and (now - lastPredict) or 0
+  lastPredict = now
+  if dt <= 0 then return end
+  if dt > 2 then dt = 2 end
+  s[1] = s[1] + s[4] * dt
+  s[2] = s[2] + s[5] * dt
+  -- P = F P F^T con F = I + dt en (1,4) y (2,5)
+  for i = 1, 5 do
+    P[i][1] = P[i][1] + dt * P[i][4]
+    P[i][2] = P[i][2] + dt * P[i][5]
+  end
+  for j = 1, 5 do
+    P[1][j] = P[1][j] + dt * P[4][j]
+    P[2][j] = P[2][j] + dt * P[5][j]
+  end
+  -- ruido de aceleración constante por tramos
+  local q3, q2, q1 = Q_ACCEL * dt * dt * dt / 3, Q_ACCEL * dt * dt / 2, Q_ACCEL * dt
+  P[1][1] = P[1][1] + q3; P[2][2] = P[2][2] + q3
+  P[1][4] = P[1][4] + q2; P[4][1] = P[4][1] + q2
+  P[2][5] = P[2][5] + q2; P[5][2] = P[5][2] + q2
+  P[4][4] = P[4][4] + q1; P[5][5] = P[5][5] + q1
+  P[3][3] = P[3][3] + Q_Z * dt
+end
+
+local function range(a)
+  local dx, dy, dz = s[1] - a.x, s[2] - a.y, s[3] - a.z
+  return sqrt(dx * dx + dy * dy + dz * dz), dx, dy, dz
+end
+
+local function sigmaH()
+  return sqrt(max(0, P[1][1]) + max(0, P[2][2]))
+end
+
+-- Actualización con una distancia medida d al ancla a. Devuelve true si se acepta.
+local function update(a, d)
+  local h, dx, dy, dz = range(a)
+  if h < 1 then return false end
+  local H = { dx / h, dy / h, dz / h, 0, 0 }
+  local PH = {}
+  for i = 1, 5 do
+    local acc = 0
+    for j = 1, 3 do acc = acc + P[i][j] * H[j] end
+    PH[i] = acc
+  end
+  local S = H[1] * PH[1] + H[2] * PH[2] + H[3] * PH[3] + R_RANGE
+  local y = d - h
+  local converged = updates >= MIN_UPDATES and sigmaH() < 40
+  if converged and y * y > GATE * GATE * S then
+    rejects = rejects + 1
+    return false
+  end
+  for i = 1, 5 do
+    local k = PH[i] / S
+    s[i] = s[i] + k * y
+    for j = 1, 5 do P[i][j] = P[i][j] - k * PH[j] end
+  end
+  for i = 1, 5 do
+    for j = i + 1, 5 do
+      local m = (P[i][j] + P[j][i]) / 2
+      P[i][j], P[j][i] = m, m
+    end
+  end
+  local v = sqrt(s[4] * s[4] + s[5] * s[5])
+  if v > MAX_SPEED then s[4], s[5] = s[4] * MAX_SPEED / v, s[5] * MAX_SPEED / v end
+  updates, rejects = updates + 1, 0
+  return true
+end
+
+-- Velocidad cero cuando el jugador está parado (pseudo-medida fuerte)
+local function zeroVelocity()
+  s[4], s[5] = 0, 0
+  for i = 1, 5 do
+    P[4][i], P[i][4], P[5][i], P[i][5] = 0, 0, 0, 0
+  end
+  P[4][4], P[5][5] = 0.01, 0.01
+end
+
+local function resetFilter(x, y, z, spread)
+  s = { x, y, z, 0, 0 }
+  P = diag(spread * spread, spread * spread, 60 * 60, 9, 9)
+  lastPredict, updates, rejects = nil, 0, 0
+end
+
+---------------------------------------------------------------------------
+-- Selección de anclas: máxima diversidad de dirección vista desde la instancia
+---------------------------------------------------------------------------
+local function chooseAnchors(cx, cy)
+  local all = {}
+  for _, n in ipairs(ns.Anchors or {}) do
+    local a = { id = n[1], x = n[2], y = n[3], z = n[4], c = n[5] or 0, miss = 0, good = 0 }
+    local ang = atan2(a.y - cy, a.x - cx)
+    a.ang = ang
+    all[#all + 1] = a
+  end
+  table.sort(all, function(p, q) return p.ang < q.ang end)
+  -- reparto en sectores: un ancla por sector, el resto a la reserva
+  local sectors = ACTIVE
+  local chosen, used = {}, {}
+  for k = 0, sectors - 1 do
+    local target = -math.pi + (k + 0.5) * (2 * math.pi / sectors)
+    local best, bestD
+    for i, a in ipairs(all) do
+      if not used[i] then
+        local d = abs(((a.ang - target + math.pi) % (2 * math.pi)) - math.pi)
+        if not bestD or d < bestD then best, bestD = i, d end
+      end
+    end
+    if best then used[best] = true; chosen[#chosen + 1] = all[best] end
+  end
+  local rest = {}
+  for i, a in ipairs(all) do if not used[i] then rest[#rest + 1] = a end end
+  -- reserva intercalada por ángulo para mantener la diversidad al reemplazar
+  local reserve, step = {}, max(1, math.floor(#rest / 8))
+  for off = 1, step do
+    for i = off, #rest, step do reserve[#reserve + 1] = rest[i] end
+  end
+  return chosen, reserve
+end
+
+---------------------------------------------------------------------------
+-- Super-seguimiento: guardar, apuntar, restaurar
+---------------------------------------------------------------------------
+local function rememberTracking()
+  local st = {}
+  local T = C_SuperTrack
+  st.quest = Call(T.GetSuperTrackedQuestID)
+  st.waypoint = Call(T.IsSuperTrackingUserWaypoint)
+  local kind, id = Call(T.GetSuperTrackedMapPin)
+  if kind and id and not (kind == PIN_TYPE and byId[id]) then st.pinKind, st.pinId = kind, id end
+  return st
+end
+
+local function restoreTracking(st)
+  local T = C_SuperTrack
+  local kind, id = Call(T.GetSuperTrackedMapPin)
+  if kind == PIN_TYPE and id and byId[id] then pcall(T.ClearSuperTrackedMapPin) end
+  if not st then return end
+  if st.pinKind then
+    pcall(T.SetSuperTrackedMapPin, st.pinKind, st.pinId)
+  elseif st.waypoint then
+    pcall(T.SetSuperTrackedUserWaypoint, true)
+  elseif st.quest and st.quest ~= 0 then
+    pcall(T.SetSuperTrackedQuestID, st.quest)
+  end
+end
+
+-- Oculta el indicador de navegación en pantalla mientras medimos
+local hideMarker, hooked = false, false
+local function setMarkerHidden(hidden)
+  hideMarker = hidden
+  local f = SuperTrackedFrame
+  if type(f) ~= "table" or not f.SetAlpha then return end
+  if not hooked then
+    hooked = true
+    local guard = false
+    hooksecurefunc(f, "SetAlpha", function(self)
+      if hideMarker and not guard then
+        guard = true; self:SetAlpha(0); guard = false
+      end
+    end)
+  end
+  f:SetAlpha(hidden and 0 or 1)
+end
+
+---------------------------------------------------------------------------
+-- Bucle de medida
+---------------------------------------------------------------------------
+local function trackAnchor(a, now)
+  previous, current = current, a
+  switchAt = now
+  baseline = Call(C_Navigation.GetDistance)
+  if not pcall(C_SuperTrack.SetSuperTrackedMapPin, PIN_TYPE, a.id) then
+    blockedUntil = now + 1
+  end
+end
+
+local function nextAnchor(now)
+  if #active == 0 then return end
+  for _ = 1, #active do
+    idx = idx % #active + 1
+    local a = active[idx]
+    if a and not a.dead then return trackAnchor(a, now) end
+  end
+end
+
+local function replaceDead(a)
+  a.dead = true
+  continentScore[a.c] = (continentScore[a.c] or 0) - 1
+  -- elige de la reserva preferentemente un ancla de un continente que responde
+  local pick, pickScore
+  for i, b in ipairs(pool) do
+    local sc = continentScore[b.c] or 0
+    if not pick or sc > pickScore then pick, pickScore = i, sc end
+    if sc > 0 then break end
+  end
+  for i, b in ipairs(active) do
+    if b == a then
+      local repl = pick and table.remove(pool, pick)
+      if repl then active[i] = repl end
+      return
+    end
+  end
+end
+
+-- Ajuste de la altura a las salas que hay bajo (x, y): la distancia a anclas lejanas
+-- apenas informa de Z, pero el mapa sí sabe a qué alturas hay suelo.
+local function pointInQuad(px, py, r)
+  local inside, j = false, 4
+  for i = 1, 4 do
+    local xi, yi, xj, yj = r[i * 2 - 1], r[i * 2], r[j * 2 - 1], r[j * 2]
+    if ((yi > py) ~= (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi) + xi) then inside = not inside end
+    j = i
+  end
+  return inside
+end
+
+local function snapHeight()
+  if not roomsMap or updates < MIN_UPDATES then return end
+  local x, y = ns.WorldToScreen(s[1], s[2])
+  local z, bestD, target = s[3], nil, nil
+  for _, r in ipairs(roomsMap) do
+    if pointInQuad(x, y, r) then
+      local lo, hi = r[9], r[10]
+      local d = (z < lo and lo - z) or (z > hi and z - hi) or 0
+      if not bestD or d < bestD then
+        bestD = d
+        target = (z < lo and lo + 2) or (z > hi and hi - 2) or z
+      end
+    end
+  end
+  if bestD and bestD > 0 then
+    s[3] = s[3] + (target - s[3]) * Z_PULL
+    P[3][3] = math.min(P[3][3], 30 * 30)
+  end
+end
+
+-- ¿El juego está siguiendo nuestro pin? (si el jugador sigue otra cosa, cedemos)
+local function trackingIsOurs()
+  local kind, id = Call(C_SuperTrack.GetSuperTrackedMapPin)
+  if not (kind == PIN_TYPE and current and id == current.id) then return false end
+  local top = Call(C_SuperTrack.GetHighestPrioritySuperTrackingType)
+  return top == nil or top == TRACK_MAPPIN
+end
+
+local function step(now)
+  if not current then return nextAnchor(now) end
+  local elapsed = now - switchAt
+  if elapsed < SETTLE then return end
+
+  if elapsed > 0.3 and not trackingIsOurs() then
+    status, paused = T("paused_other"), true
+    if elapsed > 3 then trackAnchor(current, now) end
+    return
+  end
+
+  paused = false
+  local ok, raw = pcall(C_Navigation.GetDistance)
+  if not ok then blockedUntil = now + 1; return end
+  if IsSecret(raw) then
+    status, paused = T("paused_secret"), true
+    blockedUntil = now + 2
+    return
+  end
+  if type(raw) ~= "number" or raw <= 0 then
+    if elapsed > ((raw == 0) and TIMEOUT_ZERO or TIMEOUT) then
+      current.miss = current.miss + 1
+      if current.good == 0 and current.miss >= DEAD_AFTER then replaceDead(current) end
+      nextAnchor(now)
+    end
+    return
+  end
+
+  -- ¿La lectura pertenece al ancla actual y no a la anterior?
+  local accept
+  if updates >= MIN_UPDATES and previous and previous ~= current then
+    local pc = range(current)
+    local pp = range(previous)
+    accept = abs(raw - pc) <= abs(raw - pp) or abs(pc - pp) < 3
+  else
+    accept = (baseline == nil) or abs(raw - baseline) > 0.05 or elapsed > 0.5
+  end
+  if not accept then
+    if elapsed > TIMEOUT then
+      current.miss = current.miss + 1
+      nextAnchor(now)
+    end
+    return
+  end
+
+  predict(now)
+  if not moving and not Call(IsFalling) then zeroVelocity() end
+  if update(current, raw) then
+    if current.good == 0 then continentScore[current.c] = (continentScore[current.c] or 0) + 1 end
+    current.good, current.miss = current.good + 1, 0
+    snapHeight()
+  elseif rejects >= REJECTS_TO_RESET then
+    resetFilter(s[1], s[2], s[3], 80)
+  end
+  nextAnchor(now)
+end
+
+local motion = CreateFrame("Frame")
+motion:RegisterEvent("PLAYER_STARTED_MOVING")
+motion:RegisterEvent("PLAYER_STOPPED_MOVING")
+motion:SetScript("OnEvent", function(_, event)
+  moving = (event == "PLAYER_STARTED_MOVING")
+  if not moving and running and P then
+    predict(GetTime())
+    local falling = Call(IsFalling)
+    if not falling then zeroVelocity() end
+  end
+end)
+
+driver:SetScript("OnUpdate", function()
+  local now = GetTime()
+  if now < blockedUntil then return end
+  local ok, err = pcall(step, now)
+  if not ok then
+    blockedUntil = now + 1
+    if ns.db and ns.db.debug then ns.Print("localizador: %s", tostring(err)) end
+  end
+end)
+
+---------------------------------------------------------------------------
+-- API
+---------------------------------------------------------------------------
+function L.Available()
+  return C_SuperTrack and C_SuperTrack.SetSuperTrackedMapPin and C_Navigation and C_Navigation.GetDistance
+    and ns.Anchors and #ns.Anchors >= 4 and true or false
+end
+
+function L.Start(id, map)
+  if not L.Available() or not map then return false end
+  if running and mapID == id then return true end
+  if running then L.Stop() end
+  local b = map.bounds
+  local cx, cy = ns.ScreenToWorld((b[1] + b[3]) / 2, (b[2] + b[4]) / 2)
+  local spread = max(b[3] - b[1], b[4] - b[2]) / 2 + 50
+  resetFilter(cx, cy, map.zmid or 0, spread)
+  byId = {}
+  active, pool = chooseAnchors(cx, cy)
+  for _, a in ipairs(active) do byId[a.id] = true end
+  for _, a in ipairs(pool) do byId[a.id] = true end
+  roomsMap = map.rooms
+  continentScore = {}
+  saved = rememberTracking()
+  setMarkerHidden(true)
+  running, mapID, idx, current, previous = true, id, 0, nil, nil
+  status, paused = T("searching"), false
+  heading = nil
+  dispX, dispY, dispH, dispT = nil, nil, nil, nil
+  driver:Show()
+  return true
+end
+
+function L.Stop()
+  if not running then return end
+  running, mapID = false, nil
+  driver:Hide()
+  restoreTracking(saved)
+  saved = nil
+  setMarkerHidden(false)
+  status, paused = T("stopped"), false
+end
+
+function L.IsRunning() return running end
+
+-- Devuelve x, y (pantalla, yardas), z, rumbo (rad, 0 = norte, antihorario), sigma, fiable
+function L.Get()
+  if not running or not P or updates == 0 then return nil end
+  local now = GetTime()
+  local dt = lastPredict and min(now - lastPredict, 0.5) or 0
+  local X, Y = s[1] + s[4] * dt, s[2] + s[5] * dt
+  local sig = sigmaH()
+  local speed = sqrt(s[4] * s[4] + s[5] * s[5])
+  local facing = Call(GetPlayerFacing)
+  if facing then
+    heading = facing
+  elseif moving and speed > 1.2 then
+    heading = atan2(s[5], s[4])
+  end
+  local fixed = updates >= MIN_UPDATES and sig <= FIX_SIGMA
+  if paused then -- conserva el aviso de pausa
+  elseif fixed then status = ("±%d yd"):format(math.floor(sig + 0.5))
+  elseif updates > 0 then status = T("refining") end
+  local x, y = ns.WorldToScreen(X, Y)
+
+  -- Suavizado exponencial de lo que se muestra; el filtro sigue intacto
+  if not fixed or not dispX or (x - dispX) ^ 2 + (y - dispY) ^ 2 > SNAP_DIST2 then
+    dispX, dispY = x, y
+  elseif now > dispT then
+    local tau = (moving and speed > 1) and SMOOTH_MOVING or SMOOTH_STILL
+    local k = 1 - exp(-(now - dispT) / tau)
+    dispX, dispY = dispX + (x - dispX) * k, dispY + (y - dispY) * k
+  end
+  if heading then
+    if not dispH or facing then
+      dispH = heading
+    elseif now > dispT then
+      local d = (heading - dispH + pi) % (2 * pi) - pi
+      dispH = dispH + d * (1 - exp(-(now - dispT) / SMOOTH_HEADING))
+    end
+  end
+  dispT = now
+  return dispX, dispY, s[3], dispH, sig, fixed, speed
+end
+
+function L.Status() return status end
+
+function L.Debug()
+  local alive = 0
+  for _, a in ipairs(active) do if not a.dead then alive = alive + 1 end end
+  return T("debug_line",
+    alive, #active, #pool, updates, rejects, P and sigmaH() or -1)
+end
