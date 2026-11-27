@@ -1,10 +1,10 @@
-![Dungeon Maps](https://raw.githubusercontent.com/KullThran/DungeonMaps/main/media/banner.png)
+![Dungeon Maps](https://media.forgecdn.net/attachments/2287/158/dm11_01_banner-png.png)
 
 ## Your position inside every dungeon, raid and battleground of WoW Forever
 
 Inside instances the game gives addons no coordinates and the minimap goes blank. **Dungeon Maps** works out where you are from the game's navigation distances and shows you on the minimap, on the world map (M) and in its own atlas, on the instance's real floor plan.
 
-![Know where you are, and where every boss is](https://raw.githubusercontent.com/KullThran/DungeonMaps/main/media/screenshot-map.png)
+![Know where you are, and where every boss is](https://media.forgecdn.net/attachments/2287/159/dm11_02_map-png.png)
 
 ## Features
 
