@@ -43,6 +43,7 @@ local function apply(key)
   elseif key == "worldMap" or key == "floors" then ns.WorldMapLayer.Update()
   elseif key == "portals" then ns.MinimapLayer.Refresh(); ns.WorldMapLayer.Update()
   elseif key == "locate" then ns.Refresh()
+  elseif key == "bosses" then ns.WorldMapLayer.RefreshLabels()
   elseif key == "minimapButton" then ns.MinimapButton.Refresh()
   end
   if ns.Atlas.IsShown() then ns.Atlas.Redraw() end
@@ -246,6 +247,79 @@ local function button(parent, text, onClick, width)
   return b
 end
 
+-- Atajo de teclado: botón que muestra la tecla de una acción de Bindings.xml. Clic: espera
+-- la tecla (con Mayús, Ctrl o Alt); Esc cancela; clic derecho la quita. Se guarda en los
+-- atajos de la cuenta o del personaje, igual que en el menú Teclado del juego.
+local MODIFIER_KEYS = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true,
+  LMETA = true, RMETA = true, UNKNOWN = true }
+
+local function saveBindings()
+  if SaveBindings and GetCurrentBindingSet then pcall(SaveBindings, GetCurrentBindingSet()) end
+end
+
+local function keybind(parent, action, width)
+  local b = button(parent, "", function() end, width or 220)
+  local waiting = false
+  local function refresh()
+    local key = GetBindingKey and GetBindingKey(action)
+    if waiting then
+      b.textLabel:SetText(T("keybind_press"))
+    elseif key then
+      b.textLabel:SetText((GetBindingText and GetBindingText(key, "KEY_")) or key)
+    else
+      b.textLabel:SetText(T("keybind_none"))
+    end
+  end
+  local function stop()
+    waiting = false
+    b:EnableKeyboard(false)
+    refresh()
+  end
+  local function assign(key)
+    if InCombatLockdown and InCombatLockdown() then ns.Print(T("keybind_combat")) return end
+    local old = GetBindingAction and GetBindingAction(key)
+    if old and old ~= "" and old ~= action then
+      ns.Print(T("keybind_replaced", (GetBindingText and GetBindingText(key, "KEY_")) or key, _G["BINDING_NAME_" .. old] or old))
+    end
+    -- una sola tecla por acción
+    local prev = { GetBindingKey(action) }
+    for _, k in ipairs(prev) do SetBinding(k) end
+    SetBinding(key, action)
+    saveBindings()
+  end
+  b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  b:SetScript("OnClick", function(_, mouse)
+    click()
+    if mouse == "RightButton" then
+      if InCombatLockdown and InCombatLockdown() then ns.Print(T("keybind_combat")) return end
+      for _, k in ipairs({ GetBindingKey(action) }) do SetBinding(k) end
+      saveBindings()
+      stop()
+      return
+    end
+    waiting = not waiting
+    b:EnableKeyboard(waiting)
+    if b.SetPropagateKeyboardInput then pcall(b.SetPropagateKeyboardInput, b, false) end
+    refresh()
+  end)
+  b:SetScript("OnKeyDown", function(_, key)
+    if not waiting or MODIFIER_KEYS[key] then return end
+    if key ~= "ESCAPE" then
+      local combo = (IsAltKeyDown and IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown and IsControlKeyDown() and "CTRL-" or "")
+        .. (IsShiftKeyDown and IsShiftKeyDown() and "SHIFT-" or "") .. key
+      assign(combo)
+    end
+    stop()
+  end)
+  b:SetScript("OnHide", stop)
+  b:RegisterEvent("UPDATE_BINDINGS")
+  b:SetScript("OnEvent", refresh)
+  tooltip(b, T("keybind_label"), T("keybind_tip"))
+  b.Refresh = refresh
+  refresh()
+  return b
+end
+
 -- Desplegable de piedra: items = { { valor, texto, fuente? }, ... }
 local function dropdown(parent, width, items, get, set)
   local b = CreateFrame("Button", nil, parent)
@@ -406,6 +480,15 @@ local function column(page, x, width)
     return made
   end
   function col:Button(text, onClick) self.y = self.y + 4; return place(button(page, text, onClick), 32, 10) end
+  function col:KeyBind(text, action)
+    local fs = label(page, 14, INK)
+    fs:SetPoint("TOPLEFT", page, "TOPLEFT", x, -self.y - 9)
+    fs:SetText(text)
+    local b = keybind(page, action, math.max(150, width - (fs:GetStringWidth() or 120) - 16))
+    b:SetPoint("TOPLEFT", page, "TOPLEFT", x + width - b:GetWidth(), -self.y)
+    self.y = self.y + 42
+    return b
+  end
   function col:Text(text, color)
     local fs = label(page, 13, color or INK_SOFT)
     fs:SetWidth(width)
@@ -442,6 +525,13 @@ function BUILD.general(page, L, R)
     function() return db().minimap ~= false end, function(v) db().minimap = v end, "minimap")
   L:Check(T("opt_portals"), T("opt_portals_tip"),
     function() return db().portals ~= false end, function(v) db().portals = v end, "portals")
+  L:Header(T("bosses_title"))
+  L:Check(T("opt_bosses"), T("opt_bosses_tip"),
+    function() return db().bosses ~= false end, function(v) db().bosses = v end, "bosses")
+  L:Check(T("opt_rares"), T("opt_rares_tip"),
+    function() return db().rares ~= false end, function(v) db().rares = v end, "rares")
+  L:Check(T("opt_patrols"), T("opt_patrols_tip"),
+    function() return db().patrols ~= false end, function(v) db().patrols = v end, "patrols")
   L:Header(T("opt_locator"))
   L:Check(T("opt_locate"), T("opt_locate_tip"),
     function() return db().locate ~= false end, function(v) db().locate = v end, "locate")
@@ -459,6 +549,10 @@ function BUILD.general(page, L, R)
     function() return db().trail ~= false end, function(v) db().trail = v end, "trail")
   R:Button(T("opt_open_atlas"), function() O.Open("atlas") end)
   R:Text(T("atlas_help"))
+
+  R:Header(T("keybind_title"))
+  R:KeyBind(T("keybind_label"), "DUNGEONMAPS_OPTIONS")
+  R:Text(T("keybind_help"))
 
   -- idioma: cada nombre con una fuente que tenga sus letras
   R:Header(T("language"))
@@ -488,6 +582,8 @@ function BUILD.worldmap(page, L, R)
     function() return db().floors ~= "all" end, function(v) db().floors = v and "mine" or "all" end, "floors")
   L:Check(T("opt_portals"), T("opt_portals_tip"),
     function() return db().portals ~= false end, function(v) db().portals = v end, "portals")
+  L:Check(T("opt_bosses"), T("opt_bosses_tip"),
+    function() return db().bosses ~= false end, function(v) db().bosses = v end, "bosses")
   R:Header(T("hint_title"))
   R:Text(T("worldmap_help"))
 end
@@ -531,6 +627,7 @@ function BUILD.about(page, L, R)
   L:Text(T("about_text"), INK)
   L:Text(T("version", version))
   L:Button(T("welcome_again"), function() ns.Welcome.Show() end)
+  L:Text(T("bosses_credit"))
   R:Header(T("recommend_title"))
   R:Text(T("recommend_text"), INK)
   -- el juego no abre páginas web: cada botón pone su enlace en la caja, listo para Ctrl+C
@@ -877,6 +974,9 @@ local function buildSettingsPanel()
 end
 
 function O.Init()
+  -- nombres del menú Teclado del juego (AddOns → Dungeon Maps), ya en el idioma elegido
+  BINDING_HEADER_DUNGEONMAPS = ns.NAME
+  BINDING_NAME_DUNGEONMAPS_OPTIONS = T("binding_options")
   if not panel then buildSettingsPanel() end
 end
 
@@ -896,6 +996,12 @@ function O.Close() if frame then frame:Hide() end end
 function O.CurrentTab() return frame and frame:IsShown() and current or nil end
 
 function O.IsShown() return frame and frame:IsShown() or false end
+
+-- atajo de teclado (Bindings.xml)
+function DungeonMaps_ToggleOptions()
+  if frame and frame:IsShown() and current ~= "atlas" then frame:Hide() return end
+  O.Open(current ~= "atlas" and current or "general")
+end
 
 -- compartimento de addons (botón de addons junto al minimapa)
 function DungeonMaps_OnAddonCompartmentClick(_, btn)

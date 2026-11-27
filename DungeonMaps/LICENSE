@@ -33,6 +33,13 @@ If a third-party license conflicts with this license, the third-party license
 controls for that component. No permission is granted to use a third-party
 component when its original license or author does not permit that use.
 
+Third-party notices:
+
+- Data/Bosses.lua: the boss, rare creature and patrol route positions of the
+  classic instances are taken from the cMaNGOS classic-db database
+  (https://github.com/cmangos/classic-db), licensed under the GNU General
+  Public License version 3. That data remains under its own license.
+
 Disclaimer
 ----------
 

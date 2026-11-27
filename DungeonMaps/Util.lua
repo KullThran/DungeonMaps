@@ -2,11 +2,12 @@
 local ADDON, ns = ...
 
 ns.NAME = "Dungeon Maps"
-ns.VERSION = "1.0.0"
+ns.VERSION = "1.1.0"
 
 -- Los datos (Data/*.lua) se cargan antes; si faltan, el addon sigue funcionando sin mapas
 ns.Maps = ns.Maps or {}
 ns.Anchors = ns.Anchors or {}
+ns.BossData = ns.BossData or {}
 
 -- Paleta del cartógrafo
 ns.INK       = { 0.24, 0.16, 0.09 }   -- tinta sepia oscura

@@ -750,6 +750,7 @@ function A.Redraw()
     end
   end
   canvas:Layout()
+  ns.Bosses.Draw("paper", mapArea, canvas, canvas.frame:GetFrameLevel() + 1)
   if live then ns.Allies.Draw("paper", mapArea.dots, canvas) else ns.Allies.HideAll("paper") end
 
   local n = 0

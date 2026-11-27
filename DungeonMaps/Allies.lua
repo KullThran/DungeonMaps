@@ -17,10 +17,13 @@ local A = {}
 ns.Allies = A
 
 local PREFIX = "DungeonMaps"
-local SEND_MIN, SEND_IDLE, EXPIRE = 1.0, 4.0, 12
+local SEND_MIN, SEND_IDLE, EXPIRE, STALE = 1.0, 4.0, 12, 6
 local DOT = { mini = 9, world = 13, paper = 13 }
 
-local allies = {}           -- nombre -> { x, y, z, h, t, class, name }
+-- firma de sesión -> { x, y, z, h, t, class, name }. Por la firma y no por el nombre: en combate
+-- dentro de una instancia el juego puede esconder el nombre de quien envía (valor secreto), y
+-- entonces se sigue con el último nombre conocido en vez de perder al aliado en plena pelea.
+local allies = {}
 local registered = false
 local lastSend, lastX, lastY, lastH = -100, nil, nil, nil
 local SELF = ("%06x"):format(math.random(0, 0xffffff))
@@ -32,6 +35,13 @@ local function channel()
   if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and Call(IsInGroup, LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
   if IsInRaid and Call(IsInRaid) then return "RAID" end
   if IsInGroup and Call(IsInGroup) then return "PARTY" end
+end
+
+-- el juego corta los mensajes de addon en algunos momentos (C_ChatInfo.InChatMessagingLockdown):
+-- entonces no se envía y no se borra a nadie, se le deja atenuado donde se le vio por última vez
+local function lockedDown()
+  local fn = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown
+  return fn and Call(fn) == true or false
 end
 
 local function groupUnits()
@@ -84,19 +94,32 @@ end
 local function onMessage(prefix, text, _, sender)
   if ns.Plain(prefix) ~= PREFIX or not ns.db or ns.db.allies == false then return end
   text = ns.Plain(text)
-  local name = shortName(sender)
-  if type(text) ~= "string" or not name then return end
+  if type(text) ~= "string" then return end
   local v, sig, id, x, y, z, h = text:match("^(%d+):(%x+):(%d+):(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+)$")
   if v ~= "2" or sig == SELF then return end
+  local name = shortName(sender)          -- nil si el juego lo esconde
   local me = Call(UnitName, "player")
-  if me and name == me then return end
+  if name and me and name == me then return end
+  -- si el juego ya da su posición, esa manda
+  if name and allies["unit:" .. name] then return end
   local here = ns.CurrentInstance()
-  if tonumber(id) ~= here then allies[name] = nil return end
-  local a = allies[name] or { name = name }
+  if tonumber(id) ~= here then allies[sig] = nil return end
+  local a = allies[sig]
+  if not a then
+    a = {}
+    allies[sig] = a
+    -- el mismo jugador con otra firma (hizo /reload): fuera su marca vieja
+    if name then
+      for s, o in pairs(allies) do if s ~= sig and o.name == name then allies[s] = nil end end
+    end
+  end
+  if name then
+    if a.name ~= name then a.class = nil end
+    a.name = name
+  end
   a.x, a.y, a.z, a.h = tonumber(x) / 10, tonumber(y) / 10, tonumber(z), tonumber(h) / 100
   a.t = now()
-  a.class = a.class or classOf(name)
-  allies[name] = a
+  a.class = a.class or (a.name and classOf(a.name))
 end
 
 -- posiciones que el juego sí dé (fuera de las restricciones de las instancias)
@@ -106,12 +129,15 @@ local function readUnitPositions(id)
     if X and Y and inst == id then
       local name = shortName(Call(GetUnitName, unit, true))
       if name then
-        local a = allies[name] or { name = name }
+        local key = "unit:" .. name
+        local a = allies[key] or { name = name }
         a.x, a.y = ns.WorldToScreen(X, Y)
         a.z, a.t = Z or a.z or 0, now()
         local _, class = Call(UnitClass, unit)
         a.class = class or a.class
-        allies[name] = a
+        allies[key] = a
+        -- si también llegan sus mensajes, la posición del juego manda
+        for s, o in pairs(allies) do if s ~= key and o.name == name then allies[s] = nil end end
       end
     end
   end
@@ -129,10 +155,13 @@ local function tick(_, elapsed)
     return
   end
   local t = now()
-  for name, a in pairs(allies) do if t - a.t > EXPIRE then allies[name] = nil end end
+  local locked = lockedDown()
+  if not locked then
+    for key, a in pairs(allies) do if t - a.t > EXPIRE then allies[key] = nil end end
+  end
   if ns.db.allies ~= false then readUnitPositions(id) end
   -- compartir la mía
-  if ns.db.shareMe == false or not ns.Locator.IsRunning() then return end
+  if locked or ns.db.shareMe == false or not ns.Locator.IsRunning() then return end
   local x, y, z, h, _, fixed = ns.Locator.Get()
   if not fixed then return end
   local moved = not lastX or (x - lastX) ^ 2 + (y - lastY) ^ 2 > 2.25 or math.abs((h or 0) - (lastH or 0)) > 0.35
@@ -155,14 +184,19 @@ function A.Init()
       if event == "CHAT_MSG_ADDON" then
         onMessage(...)
       elseif event == "GROUP_ROSTER_UPDATE" then
-        for _, a in pairs(allies) do a.class = classOf(a.name) or a.class end
+        for _, a in pairs(allies) do a.class = (a.name and classOf(a.name)) or a.class end
       end
     end)
     ticker:SetScript("OnUpdate", tick)
   end
 end
 
-function A.List() return allies end
+-- aliados por nombre (los que aún no tienen nombre conocido, por su firma)
+function A.List()
+  local out = {}
+  for key, a in pairs(allies) do out[a.name or key] = a end
+  return out
+end
 
 ---------------------------------------------------------------------------
 -- Dibujo: un punto del color de la clase con borde oscuro; en el mapa del mundo y el atlas,
@@ -200,7 +234,7 @@ local function newMarker(style, parent)
     f:SetScript("OnEnter", function(self)
       if not (GameTooltip and self.ally) then return end
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-      GameTooltip:SetText(self.ally.name, classColor(self.ally.class))
+      GameTooltip:SetText(self.ally.name or "?", classColor(self.ally.class))
       GameTooltip:Show()
     end)
     f:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -234,11 +268,12 @@ function A.Draw(style, parent, canvas, mask)
         local r, g, b = classColor(a.class)
         m.dot:SetVertexColor(r, g, b, 1)
         if m.nameText then
-          m.nameText:SetText(a.name)
+          m.nameText:SetText(a.name or "")
           m.nameText:SetTextColor(r, g, b)
         end
         m.ally = a
-        m:SetAlpha(wgt < 1 and 0.45 or 1)
+        local stale = now() - (a.t or 0) > STALE
+        m:SetAlpha((wgt < 1 or stale) and 0.45 or 1)
         m:Show()
       end
     end

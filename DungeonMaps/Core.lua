@@ -14,6 +14,9 @@ local DEFAULTS = {
   locate = true,
   allies = true,       -- ver a los aliados que usan Dungeon Maps
   shareMe = true,      -- compartir mi posición con el grupo
+  bosses = true,       -- bosses en los mapas (interruptor general de bosses, raros y patrullas)
+  rares = true,        -- raros
+  patrols = true,      -- rutas de patrulla
   language = "auto",   -- idioma del addon ("auto" = el del juego)
   windowScale = 1,     -- tamaño de la ventana de opciones (50-150 %)
   debug = false,
@@ -31,6 +34,7 @@ local function refresh()
   else
     ns.Locator.Stop()
   end
+  ns.Bosses.OnInstanceChanged()
   ns.MinimapLayer.Refresh()
   ns.WorldMapLayer.OnInstanceChanged()
   ns.Atlas.OnInstanceChanged()
@@ -59,6 +63,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
     ns.Options.Init()
     ns.MinimapButton.Init()
     ns.Allies.Init()
+    ns.Bosses.Init()
     ns.Version.Init()
   elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
     C_Timer.After(1, refresh)
@@ -88,6 +93,7 @@ local function help()
     { " index", "help_index" },
     { " minimap", "help_minimap" },
     { " worldmap", "help_worldmap" },
+    { " bosses", "help_bosses" },
     { " locate", "help_locate" },
     { " scale <50-150>", "help_scale" },
     { " status", "help_status" },
@@ -104,6 +110,7 @@ local ALIAS = {
   escala = "scale", estado = "status", modo = "mode",
   opciones = "options", config = "options", opt = "options", ajustes = "options",
   capas = "layers", bienvenida = "welcome", ["bienvenido"] = "welcome", intro = "welcome",
+  jefes = "bosses", boss = "bosses", raros = "bosses",
   version = "version", ["versión"] = "version", ver = "version", v = "version",
 }
 
@@ -142,6 +149,11 @@ SlashCmdList.DUNGEONMAPS = function(msg)
     ns.db.worldMap = not (ns.db.worldMap ~= false)
     ns.WorldMapLayer.Update()
     ns.Print(T("world_map", yesno(ns.db.worldMap)))
+  elseif cmd == "bosses" then
+    ns.Bosses.Toggle()
+    ns.WorldMapLayer.RefreshLabels()
+    if ns.Atlas.IsShown() then ns.Atlas.Redraw() end
+    ns.Print(T("bosses_toggle", yesno(ns.db.bosses)))
   elseif cmd == "locate" then
     ns.db.locate = not ns.db.locate
     refresh()

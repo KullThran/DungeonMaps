@@ -56,6 +56,7 @@ local function onUpdate()
   if not fixed then
     canvas.frame:Hide()
     ns.Allies.HideAll("mini")
+    ns.Bosses.HideAll("mini")
     local facing = Call(GetPlayerFacing)
     needle:SetRotation(rotating and 0 or (facing or heading or 0))
     info:SetText(ns.db.miniLabel and ns.Locator.Status() or "")
@@ -71,6 +72,7 @@ local function onUpdate()
   canvas.alpha = ns.db.miniAlpha or 0.9
   canvas.rot = (rotating and heading) or 0
   canvas:Layout()
+  ns.Bosses.Draw("mini", holder, canvas, holder:GetFrameLevel() + 3, not minimapIsSquare())
   ns.Allies.Draw("mini", holder, canvas, (not minimapIsSquare()) and mask or nil)
 
   -- flecha: apunta al rumbo; con el minimapa giratorio, siempre hacia arriba
@@ -90,6 +92,7 @@ function M.Refresh()
     active = true
   else
     holder:Hide()
+    ns.Bosses.HideAll("mini")
     holder:SetScript("OnUpdate", nil)
     active = false
   end

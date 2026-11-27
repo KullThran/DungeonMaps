@@ -1,0 +1,500 @@
+-- Dungeon Maps · bosses, raros y patrullas
+-- Dibuja sobre el lienzo de una instancia (Canvas.lua) dónde está cada boss, numerado en el
+-- orden de los encuentros, los raros con todos los sitios donde pueden salir y, para los que
+-- caminan, su ruta de patrulla como una línea de puntos con flechas en el sentido de la marcha.
+--
+-- Datos:
+--  · Data/Bosses.lua (tools/find_bosses.py): las instancias clásicas, de la base de datos
+--    abierta de cMaNGOS, con los nombres de los encuentros de Forever en todos los idiomas.
+--  · Aprendidos en el juego: las instancias propias de Forever no están en ninguna base. Al
+--    empezar un encuentro (ENCOUNTER_START, con su id) se guarda tu posición, que es la del
+--    boss con unas yardas de error, y se comparte con el grupo al salir de combate.
+--    Mensaje: "B1:<mapa>:<encuentro>:<x*10>:<y*10>:<z>:<modelo>:<nombre>".
+--  · Retratos: cada marca lleva el modelo (CreatureDisplayInfo) de su criatura y el juego pinta
+--    su retrato (SetPortraitTextureFromCreatureDisplayID) dentro de un marco propio. De los
+--    aprendidos, el modelo de boss1 al empezar el encuentro.
+--  · Derrotados: ENCOUNTER_END con éxito, y los bosses de tu bloqueo de banda o mazmorra.
+
+local _, ns = ...
+local Call, T = ns.Call, ns.T
+
+local B = {}
+ns.Bosses = B
+
+local PREFIX = "DungeonMaps"
+local ICONS = "Interface\\AddOns\\DungeonMaps\\Media\\Icons"
+local SIZE = {
+  boss = { world = 30, paper = 28, mini = 18 },
+  rare = { world = 28, paper = 26, mini = 17 },
+}
+-- Retrato de la criatura (de su modelo) dentro de un marco de Icons.tga: aro de bronce para
+-- los bosses y borde de raro plateado con alas para los raros. Hueco del marco en fracción
+-- del icono (diámetro y desplazamiento hacia abajo). Sin retrato, la placa de siempre.
+local FRAME = {
+  boss = { col = 1, row = 3, hole = 42 / 64, dy = 0, badge = { 3, 2 } },
+  rare = { col = 2, row = 3, hole = 31 / 64, dy = 1 / 64, badge = { 0, 3 } },
+}
+local MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local DASH, GAP = 5, 4                    -- trazos de la ruta, en píxeles
+local ARROW_EVERY = { world = 90, paper = 90, mini = 60 }
+local MAX_DASHES = 900
+local COLOR = { boss = { 1, 0.74, 0.30 }, rare = { 0.78, 0.86, 1 } }
+
+local pools = {}        -- estilo -> { layer, pins, dashes, arrows }
+B.stats = {}            -- estilo -> { iconos, trazos de ruta, trazos de flecha } del último dibujo
+local killed = {}       -- encuentro -> true (instancia actual)
+local killedMap
+local pending = {}      -- aprendidos que esperan a salir de combate para compartirse
+local registered = false
+
+local function cell(t, col, row)
+  t:SetTexCoord(col * 0.25, (col + 1) * 0.25, row * 0.25, (row + 1) * 0.25)
+end
+
+local function locName(item)
+  return (item.lname and item.lname[ns.LOCALE]) or item.name
+end
+
+---------------------------------------------------------------------------
+-- Datos de la instancia: lista uniforme de marcas
+--   { kind = "boss"/"rare", name, lname, order, enc, at = {{x,y,z}…}, path = {x,y,z,…}|nil, learned }
+---------------------------------------------------------------------------
+local cache = {}
+
+local function learnedFor(id)
+  local L = ns.db and ns.db.learned
+  return L and L[id]
+end
+
+local function build(id)
+  local list = {}
+  local data = ns.BossData and ns.BossData[id]
+  local have = {}
+  if data then
+    for _, b in ipairs(data.bosses or {}) do
+      list[#list + 1] = { kind = "boss", enc = b[1], order = b[2], name = b[3], lname = b[4], at = b[5], path = b[6] or nil,
+        display = b[7] }
+      have[b[1]] = true
+    end
+    for _, r in ipairs(data.rares or {}) do
+      list[#list + 1] = { kind = "rare", id = r[1], name = r[2], lname = r[3], at = r[4], path = r[5] or nil,
+        display = r[6] }
+    end
+  end
+  for enc, l in pairs(learnedFor(id) or {}) do
+    if not have[enc] and type(l) == "table" and l[1] and l[2] then
+      local portraits = data and data.portraits
+      list[#list + 1] = { kind = "boss", enc = enc, name = l[4] or "?", at = { { l[1], l[2], l[3] or 0 } }, learned = true,
+        display = (portraits and portraits[enc]) or l[5] }
+    end
+  end
+  cache[id] = list
+  return list
+end
+
+function B.List(id)
+  if not id then return {} end
+  return cache[id] or build(id)
+end
+
+local function hasSpot(id, enc)
+  for _, m in ipairs(B.List(id)) do if m.enc == enc then return true end end
+  return false
+end
+
+---------------------------------------------------------------------------
+-- Derrotados
+---------------------------------------------------------------------------
+local function resetKilled(id)
+  if killedMap ~= id then wipe(killed); killedMap = id end
+end
+
+-- bosses de tu bloqueo (bandas y mazmorras con bloqueo): por el nombre, en el idioma del juego
+local function readLockouts(id)
+  local n = Call(GetNumSavedInstances)
+  if not n or n == 0 then return end
+  for i = 1, n do
+    local r = { Call(GetSavedInstanceInfo, i) }
+    local locked, numEnc, instID = r[5], r[11], r[14]
+    if locked and instID == id and numEnc then
+      for e = 1, numEnc do
+        local bossName, _, isKilled = Call(GetSavedInstanceEncounterInfo, i, e)
+        if isKilled and bossName then
+          for _, m in ipairs(B.List(id)) do
+            if m.kind == "boss" and (m.name == bossName or (m.lname and m.lname[GetLocale and GetLocale() or ""] == bossName)) then
+              killed[m.enc] = true
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+function B.IsKilled(enc) return killed[enc] and true or false end
+
+---------------------------------------------------------------------------
+-- Aprender y compartir
+---------------------------------------------------------------------------
+local function channel()
+  if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and Call(IsInGroup, LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
+  if IsInRaid and Call(IsInRaid) then return "RAID" end
+  if IsInGroup and Call(IsInGroup) then return "PARTY" end
+end
+
+local function store(id, enc, x, y, z, name, display)
+  ns.db.learned = ns.db.learned or {}
+  ns.db.learned[id] = ns.db.learned[id] or {}
+  ns.db.learned[id][enc] = { math.floor(x * 10 + 0.5) / 10, math.floor(y * 10 + 0.5) / 10, math.floor((z or 0) + 0.5), name,
+    (display and display > 0) and display or nil }
+  cache[id] = nil
+end
+
+local function flush()
+  if not next(pending) or (InCombatLockdown and InCombatLockdown()) then return end
+  local ch = channel()
+  if ch and C_ChatInfo and C_ChatInfo.SendAddonMessage then
+    for _, p in ipairs(pending) do
+      local msg = ("B1:%d:%d:%d:%d:%d:%d:%s"):format(p[1], p[2], math.floor(p[3] * 10 + 0.5), math.floor(p[4] * 10 + 0.5),
+        math.floor((p[5] or 0) + 0.5), p[7] or 0, (p[6] or ""):sub(1, 120))
+      pcall(C_ChatInfo.SendAddonMessage, PREFIX, msg, ch)
+    end
+  end
+  wipe(pending)
+end
+
+-- modelo del boss del encuentro (boss1), para su retrato: un PlayerModel oculto lo lee
+local probe
+local function bossDisplay()
+  if not (UnitExists and Call(UnitExists, "boss1")) then return nil end
+  if not probe then
+    local ok, m = pcall(CreateFrame, "PlayerModel")
+    if not ok or not m then return nil end
+    probe = m
+    probe:Hide()
+  end
+  pcall(probe.SetUnit, probe, "boss1")
+  local d = Call(probe.GetDisplayInfo, probe)
+  return tonumber(d)
+end
+
+local function onEncounterStart(enc, name)
+  enc, name = tonumber(ns.Plain(enc)), ns.Plain(name)
+  local id = ns.CurrentInstance()
+  if not (id and enc) or hasSpot(id, enc) then return end
+  local x, y, z, _, sigma, fixed = ns.Locator.Get()
+  if not fixed or (sigma and sigma > 15) then return end
+  name = type(name) == "string" and name or ("#" .. enc)
+  local display = bossDisplay()
+  store(id, enc, x, y, z, name, display)
+  pending[#pending + 1] = { id, enc, x, y, z, name, display }
+  ns.Print(T("boss_learned", name))
+end
+
+local function onMessage(prefix, text, _, sender)
+  if ns.Plain(prefix) ~= PREFIX then return end
+  text = ns.Plain(text)
+  if type(text) ~= "string" or text:sub(1, 3) ~= "B1:" then return end
+  local id, enc, x, y, z, display, name = text:match("^B1:(%d+):(%d+):(%-?%d+):(%-?%d+):(%-?%d+):(%d+):(.*)$")
+  id, enc = tonumber(id), tonumber(enc)
+  if not (id and enc and ns.Maps[id]) or hasSpot(id, enc) then return end
+  if name == "" then name = nil end
+  store(id, enc, tonumber(x) / 10, tonumber(y) / 10, tonumber(z), name, tonumber(display))
+end
+
+function B.Init()
+  if registered then return end
+  registered = true
+  local f = CreateFrame("Frame")
+  f:RegisterEvent("ENCOUNTER_START")
+  f:RegisterEvent("ENCOUNTER_END")
+  f:RegisterEvent("CHAT_MSG_ADDON")
+  f:RegisterEvent("PLAYER_REGEN_ENABLED")
+  f:RegisterEvent("UPDATE_INSTANCE_INFO")
+  f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
+    if event == "ENCOUNTER_START" then
+      onEncounterStart(a1, a2)
+    elseif event == "ENCOUNTER_END" then
+      local id = ns.CurrentInstance()
+      resetKilled(id)
+      if ns.Plain(a5) == 1 and tonumber(ns.Plain(a1)) then killed[tonumber(ns.Plain(a1))] = true end
+      flush()
+    elseif event == "CHAT_MSG_ADDON" then
+      onMessage(a1, a2, a3, a4)
+    elseif event == "PLAYER_REGEN_ENABLED" then
+      flush()
+    elseif event == "UPDATE_INSTANCE_INFO" then
+      local id = ns.CurrentInstance()
+      if id then resetKilled(id); readLockouts(id) end
+    end
+  end)
+end
+
+-- al entrar en una instancia: derrotados de esta instancia y bloqueos
+function B.OnInstanceChanged()
+  local id = ns.CurrentInstance()
+  resetKilled(id)
+  if id then
+    if RequestRaidInfo then pcall(RequestRaidInfo) end
+    readLockouts(id)
+  end
+end
+
+---------------------------------------------------------------------------
+-- Dibujo
+---------------------------------------------------------------------------
+local function tooltipFor(self)
+  local m = self.mark
+  if not (GameTooltip and m) then return end
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  local c = COLOR[m.kind]
+  GameTooltip:SetText(locName(m), c[1], c[2], c[3])
+  if m.kind == "boss" then
+    if m.order then GameTooltip:AddLine(T("boss_n", m.order), 0.85, 0.82, 0.75) end
+    if killed[m.enc] then GameTooltip:AddLine(T("boss_defeated"), 0.6, 0.6, 0.6) end
+  else
+    GameTooltip:AddLine(T("rare"), 0.85, 0.82, 0.75)
+  end
+  if #m.at > 1 then GameTooltip:AddLine(T("spots", #m.at), 0.7, 0.7, 0.7, true) end
+  if m.path then GameTooltip:AddLine(T("patrol_tip"), 0.7, 0.85, 1, true) end
+  if m.learned then GameTooltip:AddLine(T("learned_tip"), 0.7, 0.7, 0.7, true) end
+  GameTooltip:Show()
+end
+
+local function newPin(layer, style)
+  local f = CreateFrame("Frame", nil, layer)
+  -- retrato (enmascarado en círculo) debajo del marco; la placa de siempre si no hay retrato
+  f.portrait = f:CreateTexture(nil, "ARTWORK", nil, 1)
+  local mask = f:CreateMaskTexture()
+  mask:SetTexture(MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+  mask:SetAllPoints(f.portrait)
+  f.portrait:AddMaskTexture(mask)
+  f.icon = f:CreateTexture(nil, "ARTWORK", nil, 3)
+  f.icon:SetAllPoints()
+  f.icon:SetTexture(ICONS)
+  if style ~= "mini" then
+    f.num = f:CreateFontString(nil, "OVERLAY")
+    f.num:SetFont(ns.FONT_TEXT, 10, "OUTLINE")
+    f.num:SetPoint("CENTER", f, "BOTTOMRIGHT", -3, 4)
+    f.num:SetTextColor(1, 0.92, 0.7)
+  else
+    f.num = false
+  end
+  f:EnableMouse(true)
+  f:SetScript("OnEnter", tooltipFor)
+  f:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  return f
+end
+
+local function poolFor(style, parent)
+  local p = pools[style]
+  if not p then
+    p = { pins = {}, dashes = {}, arrows = {} }
+    p.layer = CreateFrame("Frame", nil, parent)
+    p.lines = CreateFrame("Frame", nil, p.layer)
+    p.lines:SetAllPoints(p.layer)
+    pools[style] = p
+  end
+  if p.layer:GetParent() ~= parent then p.layer:SetParent(parent) end
+  return p
+end
+
+function B.HideAll(style)
+  B.stats[style] = { 0, 0, 0 }
+  local p = pools[style]
+  if not p then return end
+  -- al volver a mostrarse, los retratos se piden otra vez (por si el modelo aún no estaba cargado)
+  for _, x in ipairs(p.pins) do x:Hide(); x.display = nil end
+  for _, x in ipairs(p.dashes) do x:Hide() end
+  for _, x in ipairs(p.arrows) do x:Hide() end
+end
+
+local function enabled(kind)
+  local db = ns.db
+  if not db or db.bosses == false then return false end
+  if kind == "rare" then return db.rares ~= false end
+  if kind == "patrol" then return db.patrols ~= false end
+  return true
+end
+
+-- Coloca bosses, raros y rutas sobre un lienzo. style: "mini", "world" o "paper"; parent: marco
+-- por encima del lienzo; level: nivel de marco de la capa; round: minimapa redondo (recorta en círculo).
+local idOf = setmetatable({}, { __mode = "k" })
+local function mapID(map)
+  if not map then return nil end
+  if idOf[map] == nil then
+    idOf[map] = false
+    for id, m in pairs(ns.Maps) do if m == map then idOf[map] = id break end end
+  end
+  return idOf[map] or nil
+end
+
+function B.Draw(style, parent, canvas, level, round)
+  local id = canvas and mapID(canvas.map)
+  if not (enabled("boss") and canvas and canvas.map and id) then B.HideAll(style) return end
+  local p = poolFor(style, parent)
+  local layer, f = p.layer, canvas.frame
+  layer:ClearAllPoints()
+  layer:SetAllPoints(f)
+  layer:SetFrameLevel(level)
+  p.lines:SetFrameLevel(level)
+  layer:Show()
+  local hw, hh = (f:GetWidth() or 0) / 2, (f:GetHeight() or 0) / 2
+  local r2 = (hw - 3) ^ 2
+  local function visible(dx, dy, pad)
+    if round then return dx * dx + dy * dy <= r2 end
+    return math.abs(dx) <= hw + pad and math.abs(dy) <= hh + pad
+  end
+
+  local np, nd, na = 0, 0, 0
+  local list = B.List(id)
+
+  -- rutas: debajo de los iconos
+  if enabled("patrol") then
+    local every = ARROW_EVERY[style] or 90
+    for _, m in ipairs(list) do
+      local path = m.path
+      if path and (m.kind == "boss" or enabled("rare")) then
+        local c = COLOR[m.kind]
+        local npts = #path / 3
+        -- cerrar el circuito si acaba cerca de donde empieza
+        local closed = npts > 2 and (path[1] - path[#path - 2]) ^ 2 + (path[2] - path[#path - 1]) ^ 2 < 1600
+        local segs = closed and npts or npts - 1
+        local carry, sinceArrow = 0, every * 0.5
+        for s = 1, segs do
+          local i1, i2 = (s - 1) * 3 + 1, (s % npts) * 3 + 1
+          local wgt = canvas:FloorWeight(math.min(path[i1 + 2], path[i2 + 2]) - 3, math.max(path[i1 + 2], path[i2 + 2]) + 3)
+          local x1, y1 = canvas:Project(path[i1], path[i1 + 1])
+          local x2, y2 = canvas:Project(path[i2], path[i2 + 1])
+          local L = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
+          if wgt > 0 and L > 0.5 then
+            local ux, uy = (x2 - x1) / L, (y2 - y1) / L
+            local alpha = (wgt < 1 and 0.35 or 0.9) * (killed[m.enc] and 0.45 or 1)
+            local t = carry
+            while t < L and nd < MAX_DASHES do
+              local t2 = math.min(L, t + DASH)
+              local ax, ay = x1 + ux * t, y1 + uy * t
+              local bx, by = x1 + ux * t2, y1 + uy * t2
+              if visible((ax + bx) / 2, (ay + by) / 2, 0) then
+                nd = nd + 1
+                local d = p.dashes[nd]
+                if not d then
+                  d = p.lines:CreateLine(nil, "ARTWORK")
+                  d:SetColorTexture(1, 1, 1, 1)
+                  p.dashes[nd] = d
+                end
+                d:SetStartPoint("CENTER", f, ax, -ay)
+                d:SetEndPoint("CENTER", f, bx, -by)
+                d:SetThickness(style == "mini" and 1.6 or 2.2)
+                d:SetVertexColor(c[1], c[2], c[3], alpha)
+                d:Show()
+              end
+              t = t + DASH + GAP
+            end
+            carry = t - L
+            -- flechas en el sentido de la marcha
+            local pos = every - sinceArrow
+            while pos < L do
+              local ax, ay = x1 + ux * pos, y1 + uy * pos
+              if visible(ax, ay, 0) then
+                -- punta de flecha: dos trazos desde la punta hacia atrás
+                local sz = style == "mini" and 4 or 5.5
+                local tx, ty = ax + ux * sz * 0.6, ay + uy * sz * 0.6
+                for side = -1, 1, 2 do
+                  na = na + 1
+                  local a = p.arrows[na]
+                  if not a then
+                    a = p.lines:CreateLine(nil, "OVERLAY")
+                    a:SetColorTexture(1, 1, 1, 1)
+                    p.arrows[na] = a
+                  end
+                  local bx = tx - ux * sz * 1.4 - uy * sz * side
+                  local by = ty - uy * sz * 1.4 + ux * sz * side
+                  a:SetStartPoint("CENTER", f, tx, -ty)
+                  a:SetEndPoint("CENTER", f, bx, -by)
+                  a:SetThickness(style == "mini" and 1.6 or 2.2)
+                  a:SetVertexColor(c[1], c[2], c[3], alpha)
+                  a:Show()
+                end
+              end
+              pos = pos + every
+            end
+            sinceArrow = (L - (pos - every))
+          end
+        end
+      end
+    end
+  end
+
+  -- iconos
+  for _, m in ipairs(list) do
+    if m.kind == "boss" or enabled("rare") then
+      local size = SIZE[m.kind][style] or 20
+      local dead = m.kind == "boss" and killed[m.enc]
+      for k, at in ipairs(m.at) do
+        local dx, dy = canvas:Project(at[1], at[2])
+        local wgt = canvas:FloorWeight((at[3] or 0) - 4, (at[3] or 0) + 4)
+        if wgt > 0 and visible(dx, dy, size) then
+          np = np + 1
+          local pin = p.pins[np]
+          if not pin then pin = newPin(layer, style); p.pins[np] = pin end
+          pin:SetFrameLevel(level + 1)
+          pin:ClearAllPoints()
+          pin:SetPoint("CENTER", f, "CENTER", dx, -dy)
+          pin:SetSize(size, size)
+          local fr = FRAME[m.kind]
+          local hasPortrait = m.display and m.display > 0 and SetPortraitTextureFromCreatureDisplayID
+          if hasPortrait then
+            if pin.display ~= m.display then
+              pin.display = m.display
+              if not pcall(SetPortraitTextureFromCreatureDisplayID, pin.portrait, m.display) then hasPortrait = false end
+            end
+          end
+          if hasPortrait then
+            cell(pin.icon, fr.col, fr.row)
+            local hole = size * fr.hole
+            pin.portrait:ClearAllPoints()
+            pin.portrait:SetPoint("CENTER", pin, "CENTER", 0, -size * fr.dy)
+            pin.portrait:SetSize(hole, hole)
+            pin.portrait:SetDesaturated(dead and true or false)
+            pin.portrait:Show()
+          else
+            cell(pin.icon, fr.badge[1], fr.badge[2])
+            pin.portrait:Hide()
+          end
+          pin.icon:SetDesaturated(dead and true or false)
+          if pin.num then
+            pin.num:SetText((m.order and k == 1) and m.order or "")
+            pin.num:SetShown(m.order ~= nil)
+          end
+          pin.mark = m
+          local alpha = wgt < 1 and 0.4 or 1
+          if dead then alpha = alpha * 0.55 end
+          if #m.at > 1 then alpha = alpha * 0.75 end
+          pin:SetAlpha(alpha)
+          pin:Show()
+        end
+      end
+    end
+  end
+
+  B.stats[style] = { np, nd, na }
+  for i = np + 1, #p.pins do p.pins[i]:Hide() end
+  for i = nd + 1, #p.dashes do p.dashes[i]:Hide() end
+  for i = na + 1, #p.arrows do p.arrows[i]:Hide() end
+end
+
+-- interruptor general (botón del mapa M, /dmaps bosses)
+function B.Toggle()
+  ns.db.bosses = not (ns.db.bosses ~= false)
+  return ns.db.bosses
+end
+
+function B.Count(id)
+  local nb, nr, np = 0, 0, 0
+  for _, m in ipairs(B.List(id)) do
+    if m.kind == "boss" then nb = nb + 1 else nr = nr + 1 end
+    if m.path then np = np + 1 end
+  end
+  return nb, nr, np
+end

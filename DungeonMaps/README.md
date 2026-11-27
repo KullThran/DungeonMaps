@@ -22,6 +22,18 @@ dentro de las instancias en el minimapa, en el mapa del mundo y en el atlas de s
   - Las miniaturas se pintan con las texturas reales del juego (`tools/make_previews.py`).
   - Las demás pestañas son las opciones. El tamaño de la ventana va del 50 al 150 %
     (deslizador de abajo o Ctrl + rueda).
+- **Bosses, raros y patrullas:** cada boss en su sitio del mapa (M, minimapa y atlas), con su
+  retrato (del modelo de la criatura) en un aro de bronce y el número del encuentro; los raros,
+  con su retrato en un borde de raro plateado; los derrotados se ponen grises. Los raros salen con todos sus sitios
+  posibles y los que caminan, con su ruta punteada y flechas en el sentido de la marcha.
+  - Datos de las instancias clásicas: base abierta de cMaNGOS (classic-db, GPL-3), generados
+    con `tools/find_bosses.py`; los nombres de los encuentros salen de DungeonEncounter de Forever.
+  - Instancias propias de Forever: al empezar un encuentro se guarda tu posición como la del
+    boss (`db.learned`) y se comparte con el grupo al salir de combate (mensaje `B1:`).
+  - Se ocultan con el icono de la calavera del mapa M, `/dmaps bosses` o en las opciones
+    (bosses, raros y rutas por separado).
+- **Atajo de teclado:** en General, un botón para elegir la tecla que abre y cierra las opciones
+  (acción `DUNGEONMAPS_OPTIONS` de `Bindings.xml`; también en el menú Teclado del juego, AddOns).
 - **Aliados dentro de la instancia:** los miembros del grupo que también usan Dungeon Maps
   aparecen con el color de su clase en el minimapa, el mapa del mundo y el atlas. Cada uno
   comparte su posición calculada con el grupo por mensajes de addon (como mucho una vez por

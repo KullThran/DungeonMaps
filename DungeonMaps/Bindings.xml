@@ -1,0 +1,6 @@
+<!-- Dungeon Maps: atajos de teclado (menú Teclado del juego → AddOns, o pestaña General del addon) -->
+<Bindings>
+  <Binding name="DUNGEONMAPS_OPTIONS" header="DUNGEONMAPS" category="ADDONS">
+    DungeonMaps_ToggleOptions()
+  </Binding>
+</Bindings>

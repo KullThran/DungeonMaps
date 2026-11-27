@@ -1,4 +1,4 @@
-## Interface: 16001, 120105, 120100
+## Interface: 16001
 ## Title: Dungeon Maps
 ## Notes: Shows your position on the minimap and on maps of dungeons, raids and battlegrounds.
 ## Notes-esES: Muestra tu posición en el minimapa y en los mapas de mazmorras, bandas y campos de batalla.
@@ -12,7 +12,7 @@
 ## Notes-zhCN: 在小地图以及地下城、团队副本和战场地图上显示你的位置。
 ## Notes-zhTW: 在小地圖以及地城、團隊副本和戰場地圖上顯示你的位置。
 ## Author: KullThran
-## Version: 1.0.0
+## Version: 1.1.0
 ## SavedVariables: DungeonMapsDB
 ## AddonCompartmentFunc: DungeonMaps_OnAddonCompartmentClick
 ## Category: Map & Minimap
@@ -23,10 +23,12 @@
 Data\Maps.lua
 Data\Previews.lua
 Data\Anchors.lua
+Data\Bosses.lua
 Locales.lua
 Util.lua
 Locator.lua
 Allies.lua
+Bosses.lua
 Version.lua
 Canvas.lua
 MinimapLayer.lua

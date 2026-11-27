@@ -19,7 +19,7 @@ local W = {}
 ns.WorldMapLayer = W
 
 local overlay, canvas, arrow, nameText, statusText, topLayer
-local rail, btnInstance, btnWorld, btnFloors, btnAtlas, btnOptions
+local rail, btnInstance, btnWorld, btnFloors, btnBosses, btnAtlas, btnOptions
 local hooked = false
 local follow = true
 local dragging
@@ -47,7 +47,7 @@ end
 local ICONS = "Interface\\AddOns\\DungeonMaps\\Media\\Icons"
 local ICON_SIZE, ICON_GAP, GROUP_GAP = 30, 4, 10
 local PLATE = { normal = 0, hover = 1, active = 2, disabled = 3 }
-local GLYPH = { instance = { 0, 1 }, world = { 1, 1 }, floors = { 2, 1 }, atlas = { 3, 1 }, options = { 0, 2 } }
+local GLYPH = { instance = { 0, 1 }, world = { 1, 1 }, floors = { 2, 1 }, atlas = { 3, 1 }, options = { 0, 2 }, bosses = { 2, 2 } }
 
 local function setCell(t, col, row)
   t:SetTexCoord(col * 0.25, (col + 1) * 0.25, row * 0.25, (row + 1) * 0.25)
@@ -124,6 +124,8 @@ local function updateButtons()
   btnWorld:SetActive(not onInstance)
   btnFloors:SetEnabled(onInstance)
   btnFloors:SetActive(ns.db.floors ~= "all")
+  btnBosses:SetEnabled(onInstance)
+  btnBosses:SetActive(ns.db.bosses ~= false)
 end
 
 -- Un estrato por encima del mapa (como mucho FULLSCREEN_DIALOG: los tooltips siempre encima)
@@ -205,6 +207,11 @@ local function build()
     ns.db.floors = (ns.db.floors == "all") and "mine" or "all"
     updateButtons()
   end, function() return ns.db.floors == "all" and T("all_floors") or T("my_floor") end, GROUP_GAP)
+  btnBosses = add("bosses", function()
+    ns.Bosses.Toggle()
+    updateButtons()
+    if ns.Atlas.IsShown() then ns.Atlas.Redraw() end
+  end, function() return ns.db.bosses ~= false and T("bosses_shown") or T("bosses_hidden") end)
   btnAtlas = add("atlas", function()
     local id = ns.CurrentInstance()
     if id then ns.Atlas.Show(id) else ns.Atlas.Toggle() end
@@ -266,6 +273,7 @@ function W.OnUpdate()
   if fixed and follow then canvas.ox, canvas.oy = x, y end
   canvas.zFilter = (fixed and ns.db.floors ~= "all") and z or nil
   canvas:Layout()
+  ns.Bosses.Draw("world", overlay, canvas, 3)
   ns.Allies.Draw("world", overlay, canvas)
 
   statusText:SetText(ns.Locator.IsRunning() and ns.Locator.Status() or T("locator_off"))
