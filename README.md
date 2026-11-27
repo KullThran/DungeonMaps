@@ -13,7 +13,7 @@
 
 Inside instances the game gives addons no coordinates and the minimap goes blank. Dungeon Maps works out where you are from the game's navigation distances and shows you on the minimap, on the world map (M) and in its own atlas, on the instance's real floor plan.
 
-![Know exactly where you are](media/screenshot-map.png)
+![Know where you are, and where every boss is](media/screenshot-map.png)
 
 ## Features
 
