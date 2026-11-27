@@ -1,8 +1,13 @@
+<p align="center">
+  <a href="https://github.com/KullThran/DungeonMaps/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/KullThran/DungeonMaps?style=for-the-badge&amp;label=Download&amp;logo=github&amp;color=2ea043"></a>
+  <a href="https://www.curseforge.com/wow/addons/dungeon-maps"><img alt="CurseForge" src="https://img.shields.io/badge/CurseForge-Dungeon%20Maps-f16436?style=for-the-badge&amp;logo=curseforge&amp;logoColor=white"></a>
+  <a href="https://addons.wago.io/addons/dungeon-maps"><img alt="Wago" src="https://img.shields.io/badge/Wago-Dungeon%20Maps-c1272d?style=for-the-badge"></a>
+  <a href="https://discord.gg/cqAVWpeVvd"><img alt="Discord" src="https://img.shields.io/badge/Discord-Join-5865f2?style=for-the-badge&amp;logo=discord&amp;logoColor=white"></a>
+</p>
+
 # Dungeon Maps
 
 ### Your position inside every dungeon, raid and battleground of WoW Forever.
-
-[CurseForge](https://www.curseforge.com/wow/addons/dungeon-maps) · [Wago](https://addons.wago.io/addons/dungeon-maps) · [Discord](https://discord.gg/cqAVWpeVvd)
 
 ![Dungeon Maps](media/banner.png)
 
