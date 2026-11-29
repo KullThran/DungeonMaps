@@ -1,6 +1,10 @@
+![Dungeon Maps](https://media.forgecdn.net/attachments/2300/741/dm13_01_banner-png.png)
+
 ## Your position inside every dungeon, raid and battleground of WoW Forever
 
 Inside instances the game gives addons no coordinates and the minimap goes blank. **Dungeon Maps** works out where you are from the game's navigation distances and shows you on the minimap, on the world map (M) and in its own atlas, on the instance's real floor plan.
+
+![Know where you are, and where every boss is](https://media.forgecdn.net/attachments/2300/742/dm13_02_map-png.png)
 
 ## Features
 
@@ -14,11 +18,21 @@ Inside instances the game gives addons no coordinates and the minimap goes blank
 - **Version notice:** the chat shows your version when you log in and tells you when someone in your guild or group has a newer one.
 - **Ten languages:** English, Español, Deutsch, Français, Italiano, Português, Русский, 한국어, 简体中文 and 繁體中文, including the instance names.
 
+![Every quest of the dungeon, as a journal](https://media.forgecdn.net/attachments/2300/743/dm13_03_quests-png.png)
+
+![What every boss drops](https://media.forgecdn.net/attachments/2300/744/dm13_04_loot-png.png)
+
+![What Dungeon Maps does](https://media.forgecdn.net/attachments/2300/745/dm13_05_features-png.png)
+
 ## How it works
 
 The game hides your position from addons inside instances, but its navigation system still tells how far you are from the point you are tracking. Dungeon Maps tracks, in turn, flight points whose positions it knows and combines those distances to find you. While you are inside, your tracked point is swapped; it comes back when you leave, and if you track something yourself the locator pauses.
 
 Party members can't be seen unless they also use Dungeon Maps: each one shares the position the addon worked out with the group through addon messages. The game silences those messages during battleground matches.
+
+![Browse every instance](https://media.forgecdn.net/attachments/2300/746/dm13_06_atlas-png.png)
+
+![The dungeon as a 3D model](https://media.forgecdn.net/attachments/2300/747/dm13_07_3d-png.png)
 
 ## How to use it
 
