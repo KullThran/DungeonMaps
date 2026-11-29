@@ -1,6 +1,7 @@
 -- Dungeon Maps · pergamino de misiones en el mapa M
--- Dentro de una instancia, pegado por fuera al borde derecho de la ventana del mapa (dentro, bajo
--- la fila de iconos, si no cabe en la pantalla), un pergamino de misión
+-- Dentro de una instancia, pegado por fuera al borde derecho de la ventana del mapa (a la derecha
+-- del registro de misiones del juego, nunca encima del plano; con el mapa a pantalla completa, o
+-- sin sitio a la derecha, no sale), un pergamino de misión
 -- (Media/QuestParchment.tga, montado en PhotoCraft con el questbg-parchment de Forever) con las
 -- misiones de la instancia que son para ti: primero las de tu registro, con sus objetivos, y
 -- después las que aún puedes coger. Cada fila lleva el hexágono de misión ("!" para coger, "?"
@@ -17,7 +18,7 @@ local QT = {}
 ns.QuestTracker = QT
 
 local PARCHMENT = "Interface\\AddOns\\DungeonMaps\\Media\\QuestParchment"
-local OPEN_W, SPINE_W = 300, 20
+local OPEN_W, SPINE_W, MIN_W = 300, 20, 200
 local TAB_W, TAB_H, TAB_ICON, TAB_Y = 36, 42, 22, -34
 local TAB_ART = { base = "questlog-tab-side", hover = "questlog-tab-side-glow-hover",
   select = "questlog-tab-side-glow-select", on = "questlog-tab-icon-quest", off = "questlog-tab-icon-quest-inactive" }
@@ -31,10 +32,11 @@ local INK_DONE = { 0.35, 0.95, 0.35 }      -- objetivo cumplido / lista para ent
 local INK_FOREVER = { 0.45, 0.72, 1 }      -- el toque azul de las misiones de Forever
 local HILITE = { 0.95, 0.70, 0.25 }
 
-local panel, arrowBtn, tab, title, more
+local panel, arrowBtn, tab, title, more, closeBtn
+local CLOSE_SIZE = 24
 local rows = {}
 local mapID, dirty, wait = nil, true, 0
-local placedOutside       -- true: fuera del mapa, a la derecha; false: dentro
+local openW = OPEN_W      -- ancho abierto: menos si a la derecha del mapa no cabe entero
 
 local function db() return ns.db or {} end
 local function enabled() return db().questTracker ~= false end
@@ -216,16 +218,14 @@ end
 ---------------------------------------------------------------------------
 local function layout()
   local open = isOpen()
-  panel:SetWidth(open and OPEN_W or SPINE_W)
+  panel:SetWidth(open and openW or SPINE_W)
   -- plegado: solo el lomo izquierdo del pergamino
   panel.bg:SetTexCoord(0, open and 1 or (SPINE_W / OPEN_W), 0, 1)
   if tab then
-    -- la pestaña va en el canto de fuera: a la derecha si el pergamino está fuera del mapa, a la
-    -- izquierda (volteada) si está dentro
-    local flip = not placedOutside
+    -- la pestaña va en el canto de fuera, a la derecha
+    local flip = false
     tab:ClearAllPoints()
-    if flip then tab:SetPoint("TOPRIGHT", panel, "TOPLEFT", 3, TAB_Y)
-    else tab:SetPoint("TOPLEFT", panel, "TOPRIGHT", -3, TAB_Y) end
+    tab:SetPoint("TOPLEFT", panel, "TOPRIGHT", -3, TAB_Y)
     foreverArt(tab.base, TAB_ART.base, flip)
     foreverArt(tab.glow, TAB_ART.select, flip)
     foreverArt(tab.hl, TAB_ART.hover, flip)
@@ -239,33 +239,52 @@ local function layout()
     arrowBtn:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. dir .. "Page-Down")
   end
   title:SetShown(open)
+  if closeBtn then closeBtn:SetShown(open) end
   if not open then
     for _, r in ipairs(rows) do r:Hide() end
     more:Hide()
   end
 end
 
--- fuera del mapa, pegado a la derecha de su ventana; dentro, bajo los iconos, si no cabe
+-- borde derecho en píxeles de pantalla (cada marco puede tener su propia escala)
+local function rightPx(f)
+  if not (f and f.GetRight and f.GetEffectiveScale) then return nil end
+  local r, s = f:GetRight(), f:GetEffectiveScale()
+  return (r and s) and r * s or nil
+end
+
+-- Siempre fuera del plano: pegado a la derecha de la ventana del mapa del juego, después del
+-- registro de misiones del juego si lo tiene abierto. Si a la derecha no queda sitio para el ancho
+-- entero se estrecha; con el mapa a pantalla completa, o sin sitio ni así, no se pone (false).
 local function place()
   local map = WorldMapFrame
-  local right = map and map.GetRight and map:GetRight()
-  local screen = UIParent and UIParent.GetRight and UIParent:GetRight()
-  local outside = right and screen and (right + OPEN_W + TAB_W + 4 <= screen) or false
-  if outside == placedOutside then return end
-  placedOutside = outside
-  panel:ClearAllPoints()
-  if outside then
-    panel:SetPoint("TOPLEFT", map, "TOPRIGHT", 2, -2)
-  else
-    panel:SetPoint("TOPRIGHT", panel.inside, "TOPRIGHT", -6, -46)
+  if not map then return false end
+  if map.IsMaximized then
+    local ok, big = pcall(map.IsMaximized, map)
+    if ok and big then return false end
   end
+  local ps = (panel.GetEffectiveScale and panel:GetEffectiveScale()) or 1
+  if not ps or ps <= 0 then ps = 1 end
+  local edge = rightPx(map)
+  local extra = 0
+  local qlog = QuestMapFrame
+  local qr = qlog and qlog.IsVisible and qlog:IsVisible() and rightPx(qlog)
+  if edge and qr and qr > edge then extra = (qr - edge) / ps end
+  local screen = rightPx(UIParent)
+  openW = OPEN_W
+  if edge and screen then
+    local room = (screen - edge) / ps - extra - 2 - (TAB_W - 3)
+    if room < MIN_W then return false end
+    openW = math.min(OPEN_W, math.floor(room))
+  end
+  panel:ClearAllPoints()
+  panel:SetPoint("TOPLEFT", map, "TOPRIGHT", 2 + extra, -2)
+  return true
 end
 
 local function build(parent)
   -- hijo de UIParent para poder salir del mapa (la capa del mapa recorta lo que se sale)
   panel = CreateFrame("Frame", "DungeonMapsQuestScroll", UIParent)
-  panel.inside = parent
-  panel:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -6, -46)
   panel:SetSize(OPEN_W, 120)
   if parent.HookScript then parent:HookScript("OnHide", function() panel:Hide() end) end
   panel:EnableMouse(true)
@@ -311,11 +330,40 @@ local function build(parent)
   end)
   arrowBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 
+  -- X en la esquina: pliega el pergamino (la pestaña lo vuelve a abrir)
+  local ok, x = false, nil
+  if UIPanelCloseButton or (C_Texture and C_Texture.GetAtlasInfo) then
+    ok, x = pcall(CreateFrame, "Button", nil, panel, "UIPanelCloseButton")
+  end
+  if not ok or not x then
+    x = CreateFrame("Button", nil, panel)
+    x:SetNormalTexture("Interface\\Buttons\\UI-Panel-MinimizeButton-Up")
+    x:SetPushedTexture("Interface\\Buttons\\UI-Panel-MinimizeButton-Down")
+    x:SetHighlightTexture("Interface\\Buttons\\UI-Panel-MinimizeButton-Highlight", "ADD")
+  end
+  closeBtn = x
+  QT.closeButton = x
+  x:SetSize(CLOSE_SIZE, CLOSE_SIZE)
+  x:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -3, -3)
+  x:SetScript("OnClick", function()
+    ns.db.questTrackerOpen = false
+    if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB or 841) end
+    if GameTooltip then GameTooltip:Hide() end
+    QT.Update(mapID, true)
+  end)
+  x:SetScript("OnEnter", function(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(T("qt_collapse"), 1, 1, 1)
+    GameTooltip:Show()
+  end)
+  x:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+
   title = panel:CreateFontString(nil, "OVERLAY")
   styleText(title, ns.FONT_TITLE, 18)
   title:SetJustifyH("LEFT")
   title:SetPoint("TOPLEFT", PAD_L, -PAD_T)
-  title:SetPoint("RIGHT", -PAD_R, 0)
+  title:SetPoint("RIGHT", -(PAD_R + CLOSE_SIZE - 4), 0)
 
   more = panel:CreateFontString(nil, "OVERLAY")
   styleText(more, ns.FONT_TEXT, 12)
@@ -343,8 +391,7 @@ function QT.Update(mid, force)
   wait = t + 1
   dirty = false
   local list = (enabled() and mid) and questList(mid) or {}
-  if #list == 0 then panel:Hide() return end
-  place()
+  if #list == 0 or not place() then panel:Hide() return end
   -- alto contraste: el papel más oscuro bajo la letra clara
   local k = db().highContrast and 0.6 or 1
   panel.bg:SetVertexColor(k, k, k)
@@ -352,11 +399,9 @@ function QT.Update(mid, force)
   layout()
   title:SetTextColor(ink(INK))
   title:SetText(T("qt_title") .. "  |cffd8d0c0(" .. #list .. ")|r")
-  -- todo el alto de la ventana del mapa (dentro, hasta abajo bajo la fila de iconos), abierto o
-  -- plegado, aunque las misiones no lleguen al final
-  local parentH = (placedOutside and WorldMapFrame and WorldMapFrame:GetHeight())
-    or (panel.inside and panel.inside:GetHeight()) or 600
-  local maxH = math.max(160, (parentH or 600) - (placedOutside and 4 or 52))
+  -- todo el alto de la ventana del mapa, abierto o plegado, aunque las misiones no lleguen al final
+  local parentH = WorldMapFrame and WorldMapFrame:GetHeight() or 600
+  local maxH = math.max(160, (parentH or 600) - 4)
   if not isOpen() then
     panel:SetHeight(maxH)
     return
@@ -514,7 +559,7 @@ function QP.Show(q, place, role)
       if ShowUIPanel then pcall(ShowUIPanel, WorldMapFrame) else WorldMapFrame:Show() end
     end
   end
-  if ns.WorldMapLayer and ns.WorldMapLayer.ShowWorld then ns.WorldMapLayer.ShowWorld() end
+  if ns.WorldMapLayer and ns.WorldMapLayer.ShowWorld then ns.WorldMapLayer.ShowWorld(true) end
   if WorldMapFrame.SetMapID then pcall(WorldMapFrame.SetMapID, WorldMapFrame, w[1]) end
   pin:Show()
   QP.Place()

@@ -24,6 +24,7 @@ local hooked = false
 local follow = true
 local dragging
 local userHidden = false   -- el jugador eligió ver el mapa del mundo en esta instancia
+local tempWorld = false    -- el mapa del mundo se puso solo (una marca de misión): hasta cerrar el mapa
 local fittedFor
 local bossList, listWait = nil, 0
 
@@ -215,9 +216,9 @@ local function build()
     rail.buttons[#rail.buttons + 1] = b
     return b
   end
-  btnInstance = add("instance", function() userHidden = false; W.Update() end,
+  btnInstance = add("instance", function() userHidden = false; tempWorld = false; W.Update() end,
     function() return T("show_instance_map") end)
-  btnWorld = add("world", function() userHidden = true; W.Update() end,
+  btnWorld = add("world", function() userHidden = true; tempWorld = false; W.Update() end,
     function() return T("show_world_map") end)
   btnFloors = add("floors", function()
     ns.db.floors = (ns.db.floors == "all") and "mine" or "all"
@@ -341,6 +342,8 @@ function W.Hook()
   hooked = true
   WorldMapFrame:HookScript("OnShow", W.Update)
   WorldMapFrame:HookScript("OnHide", function()
+    -- si el mapa del juego lo puso una marca de misión, al volver a abrirlo sale otra vez el plano
+    if tempWorld then userHidden = false; tempWorld = false end
     if overlay then overlay:Hide() end
     if rail then rail:Hide() end
   end)
@@ -349,6 +352,7 @@ end
 -- Al cambiar de instancia se vuelve a mostrar la planta y a encuadrar
 function W.OnInstanceChanged()
   userHidden = false
+  tempWorld = false
   fittedFor = nil
   W.Hook()
   if WorldMapFrame and WorldMapFrame:IsShown() then W.Update() end
@@ -359,8 +363,10 @@ function W.RefreshLabels() updateButtons() end
 -- ¿La planta tapa el mapa del juego? (el localizador no mide con los pines del juego a la vista)
 function W.Covering() return overlay and overlay:IsShown() or false end
 
--- aparta el plano de la mazmorra para ver el mapa del juego (como el botón "mundo")
-function W.ShowWorld()
+-- aparta el plano de la mazmorra para ver el mapa del juego (como el botón "mundo"); con temp
+-- (una marca de misión) solo hasta que se cierre el mapa
+function W.ShowWorld(temp)
+  if temp then tempWorld = not userHidden or tempWorld else tempWorld = false end
   userHidden = true
   W.Update()
 end
