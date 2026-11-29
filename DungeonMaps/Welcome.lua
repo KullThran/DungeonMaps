@@ -11,8 +11,11 @@ local W = {}
 ns.Welcome = W
 
 local WIDTH, HEIGHT = 680, 880
-local NOTICE_W, NOTICE_H = 420, 300
-local TITLED = "Interface\\AddOns\\DungeonMaps\\Media\\IconTitled"
+local NOTICE_W, NOTICE_H = 440, 360
+-- versión del texto de la casilla de compartir: 2 = jefes, misiones y botín. Quien vio la 1
+-- (solo jefes) ve el aviso una vez más y, mientras, solo se comparten jefes
+W.NOTICE_VERSION = 2
+local LOGO = "Interface\\AddOns\\DungeonMaps\\Media\\Logo"
 local frame, notice
 local offered, noticeOffered = false, false
 
@@ -39,26 +42,43 @@ local function build()
     ns.db.welcomed = true
     -- la bienvenida explica lo de compartir: ya cuenta como aviso visto
     ns.db.shareNoticeSeen = true
+    ns.db.shareNoticeV = W.NOTICE_VERSION
     ns.Contribute.SetSharing(ns.db.shareBosses)
   end)
   f:Hide()
   if UISpecialFrames then table.insert(UISpecialFrames, "DungeonMapsWelcome") end
   UI.dress(f)
 
-  -- el icono con su cinta, a caballo del borde de arriba
-  local icon = f:CreateTexture(nil, "OVERLAY", nil, 3)
-  icon:SetTexture(TITLED)
-  icon:SetSize(190, 190)
-  icon:SetPoint("TOP", 0, 74)
+  -- el logo (aro de Forever con la brújula y la cinta), a caballo del borde de arriba. El marco
+  -- metálico es un marco hijo por encima de la ventana: el logo y la X van en uno más alto aún
+  local top = CreateFrame("Frame", nil, f)
+  top:SetAllPoints()
+  top:SetFrameLevel((f.metal and f.metal:GetFrameLevel() or f:GetFrameLevel()) + 10)
+  local icon = top:CreateTexture(nil, "OVERLAY", nil, 3)
+  icon:SetTexture(LOGO)
+  icon:SetSize(320, 160)
+  icon:SetPoint("TOP", 0, 62)
 
-  local closeBtn = CreateFrame("Button", nil, f)
-  closeBtn:SetSize(26, 26)
-  closeBtn:SetPoint("TOPRIGHT", -14, -14)
-  local closeArt = UI.art(closeBtn, "ARTWORK", 96, 160, 32, 32)
-  closeArt:SetAllPoints()
-  closeBtn:SetScript("OnEnter", function() closeArt:SetVertexColor(1, 0.85, 0.5) end)
-  closeBtn:SetScript("OnLeave", function() closeArt:SetVertexColor(1, 1, 1) end)
+  -- la X del juego, dentro de la barra de título como en las opciones
+  local closeBtn
+  if UIPanelCloseButton or (C_Texture and C_Texture.GetAtlasInfo) then
+    local ok, b = pcall(CreateFrame, "Button", nil, top, "UIPanelCloseButton")
+    if ok then closeBtn = b end
+  end
+  if closeBtn then
+    closeBtn:SetSize(24, 24)
+    closeBtn:SetPoint("TOPRIGHT", -8, -3)
+  else
+    closeBtn = CreateFrame("Button", nil, top)
+    closeBtn:SetSize(26, 26)
+    closeBtn:SetPoint("TOPRIGHT", -14, -14)
+    local closeArt = UI.art(closeBtn, "ARTWORK", 96, 160, 32, 32)
+    closeArt:SetAllPoints()
+    closeBtn:SetScript("OnEnter", function() closeArt:SetVertexColor(1, 0.85, 0.5) end)
+    closeBtn:SetScript("OnLeave", function() closeArt:SetVertexColor(1, 1, 1) end)
+  end
   closeBtn:SetScript("OnClick", function() UI.click(); close() end)
+  W.closeButton = closeBtn
 
   local title = UI.label(f, 24, UI.AMBER, ns.FONT_TITLE)
   title:SetPoint("TOP", 0, -126)
@@ -110,6 +130,9 @@ function W.Reset()
   offered = false
 end
 
+-- solo para las pruebas: permite ofrecer otra vez el aviso en la misma sesión
+function W.ResetNotice() noticeOffered = false end
+
 function W.IsShown() return frame and frame:IsShown() or false end
 
 -- Aviso único de compartir jefes, para quien ya vio la bienvenida antes de que existiera
@@ -130,6 +153,7 @@ local function buildNotice()
   f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
   f:SetScript("OnHide", function()
     ns.db.shareNoticeSeen = true
+    ns.db.shareNoticeV = W.NOTICE_VERSION
     ns.Contribute.SetSharing(ns.db.shareBosses)
   end)
   f:Hide()
@@ -147,15 +171,19 @@ local function buildNotice()
   ok:SetPoint("BOTTOM", f, "BOTTOM", 0, 22)
 end
 
+local function noticeSeen()
+  return ns.db.shareNoticeSeen and (tonumber(ns.db.shareNoticeV) or 1) >= W.NOTICE_VERSION
+end
+
 function W.OfferShareNotice()
-  if noticeOffered or not ns.db or not ns.db.welcomed or ns.db.shareNoticeSeen then return end
+  if noticeOffered or not ns.db or not ns.db.welcomed or noticeSeen() then return end
   noticeOffered = true
   C_Timer.After(6, function()
     if InCombatLockdown and InCombatLockdown() then
       noticeOffered = false   -- se volverá a intentar en la próxima entrada al mundo
       return
     end
-    if ns.db.shareNoticeSeen then return end
+    if noticeSeen() then return end
     if not notice then buildNotice() end
     notice:Show()
   end)

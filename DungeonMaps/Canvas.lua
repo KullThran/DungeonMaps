@@ -160,7 +160,8 @@ function Canvas:SetMask(mask)
   self.mask = mask
 end
 
--- Proyección de una yarda de pantalla al marco (desplazamiento desde el centro, y hacia abajo)
+-- Proyección de una yarda de pantalla al marco (desplazamiento desde el centro, y hacia abajo).
+-- La altura (tercer valor) no cuenta en el plano; la usa la maqueta 3D (Maqueta.lua).
 function Canvas:Project(x, y)
   local dx, dy = (x - self.ox) * self.scale, (y - self.oy) * self.scale
   if self.rot ~= 0 then

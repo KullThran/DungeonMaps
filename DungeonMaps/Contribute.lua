@@ -12,6 +12,8 @@
 --   S:<resumen8>:<n>                                          resumen de lo que voy a enviar
 --   Q:<hex>                                                   petición del recolector: bit i = 1 si
 --                                                             ya tiene ns.ForeverEncounters[i]
+--   M:, O:, L:                                                misiones y botín aprendidos (QuestLearn.lua);
+--                                                             solo si se vio el aviso de compartir versión 2
 
 local _, ns = ...
 local C = {}
@@ -56,6 +58,11 @@ local function allowed()
   return ns.db and ns.db.shareBosses and ns.db.shareNoticeSeen and true or false
 end
 
+-- misiones y botín: solo si ya vio el texto de la casilla que los nombra (versión 2)
+function C.QuestLootAllowed()
+  return allowed() and (tonumber(ns.db.shareNoticeV) or 1) >= 2
+end
+
 local function bossOf(id, enc)
   local d = ns.BossData[id]
   if not (d and d.bosses) then return nil end
@@ -63,6 +70,19 @@ local function bossOf(id, enc)
 end
 
 local function hasDataSpot(b) return type(b[5]) == "table" and #b[5] > 0 end
+local function hasDataPortrait(b) return (tonumber(b[7]) or 0) > 0 end
+
+-- retrato recibido de un boss que los datos traen sin él (el propio, si lo hay, manda)
+local function storePortrait(id, enc, display)
+  if not (display and display > 0 and display < 1e7) then return end
+  ns.db.portraits = ns.db.portraits or {}
+  local P = ns.db.portraits
+  P[id] = P[id] or {}
+  if not P[id][enc] then
+    P[id][enc] = { math.floor(display), 0 }
+    if ns.Bosses and ns.Bosses.Invalidate then ns.Bosses.Invalidate(id) end
+  end
+end
 
 ---------------------------------------------------------------------------
 -- Canal y envío
@@ -209,6 +229,7 @@ function C.Store(id, enc, x, y, z, src, display, ver, sender)
   sender = sender or src
   local map = id and id >= MIN_MAP and ns.Maps[id]
   local b = map and bossOf(id, enc)
+  if b and not hasDataPortrait(b) then storePortrait(id, enc, display) end
   if not b or hasDataSpot(b) or not (finite(x) and finite(y) and finite(z)) or not ns.MapContains(map, x, y, z)
       or (perSrc[sender] or 0) >= MAX_PER_SRC then
     C.stats.dropped = C.stats.dropped + 1
@@ -221,7 +242,9 @@ function C.Store(id, enc, x, y, z, src, display, ver, sender)
   local list = r[id][enc] or {}
   r[id][enc] = list
   for i = #list, 1, -1 do if list[i][4] == src then table.remove(list, i) end end
-  list[#list + 1] = { round(x * 10) / 10, round(y * 10) / 10, round(z), src, ver or "", math.floor((time and time() or 0) / 86400) }
+  -- { x, y, z, fuente, versión, día, modelo del retrato }
+  list[#list + 1] = { round(x * 10) / 10, round(y * 10) / 10, round(z), src, ver or "", math.floor((time and time() or 0) / 86400),
+    (display and display > 0) and math.floor(display) or nil }
   while #list > MAX_PER_BOSS do table.remove(list, 1) end
   C.stats.received = C.stats.received + 1
   if ns.Bosses and ns.Bosses.Invalidate then ns.Bosses.Invalidate(id) end
@@ -271,7 +294,19 @@ local function shareable()
   for rank = 1, MAX_PER_BOSS do
     for _, l in ipairs(lists) do
       local p = l[3][rank]
-      if p then out[#out + 1] = { l[1], l[2], p[1], p[2], p[3] or 0, 0, p[4] } end
+      if p then out[#out + 1] = { l[1], l[2], p[1], p[2], p[3] or 0, p[7] or 0, p[4] } end
+    end
+  end
+  -- retratos que aprendí de bosses que ya tienen sitio en los datos: viajan con ese sitio
+  for id, encs in pairs(ns.db.portraits or {}) do
+    if type(id) == "number" and id >= MIN_MAP and type(encs) == "table" then
+      for enc, p in pairs(encs) do
+        local b = bossOf(id, enc)
+        if b and hasDataSpot(b) and not hasDataPortrait(b) and type(p) == "table" and p[2] == 1 then
+          local at = b[5][1]
+          out[#out + 1] = { id, enc, at[1], at[2], at[3] or 0, p[1] }
+        end
+      end
     end
   end
   return out
@@ -329,6 +364,17 @@ function C.OnLearned(id, enc, x, y, z, display)
   flush()
 end
 
+-- retrato aprendido en el juego (al apuntar, pasar el ratón o empezar el encuentro). Viaja como
+-- una aportación con el sitio que ya traen los datos: los clientes 1.2 la descartan sin más
+function C.OnPortrait(id, enc, display)
+  if not (allowed() and type(id) == "number" and id >= MIN_MAP and enc and display) then return end
+  local b = bossOf(id, enc)
+  if not (b and hasDataSpot(b)) then return end   -- sin sitio: ya viaja con OnLearned
+  local at = b[5][1]
+  queue[#queue + 1] = rmsg({ id, enc, at[1], at[2], at[3] or 0, display })
+  flush()
+end
+
 -- al entrar: anuncia el resumen y envía lo que tengo, de uno en uno
 function C.OnLogin()
   if sessionDone or not allowed() then return end
@@ -379,15 +425,32 @@ local function onQuery(hex, dist)
   end)
 end
 
+-- misiones y botín aprendidos (QuestLearn.lua): M:, O:, L:
+function C.QueueQL(msg)
+  if not (C.QuestLootAllowed() and type(msg) == "string" and #msg <= 255) then return end
+  join()
+  queue[#queue + 1] = msg
+  flush()
+end
+
 local function onMessage(prefix, text, dist, sender)
   if ns.Plain(prefix) ~= PREFIX then return end
   text, dist, sender = ns.Plain(text), ns.Plain(dist), ns.Plain(sender)
   if type(text) ~= "string" or type(sender) ~= "string" then return end
   local kind = text:sub(1, 2)
-  if kind ~= "R:" and kind ~= "S:" and kind ~= "Q:" then return end
+  local ql = kind == "M:" or kind == "O:" or kind == "L:"
+  if kind ~= "R:" and kind ~= "S:" and kind ~= "Q:" and not ql then return end
   if sender:gsub("%-.*$", "") == Call(UnitName, "player") then return end   -- mi propio eco
   if #text > 255 then C.stats.dropped = C.stats.dropped + 1 return end
   local src = srcOf(sender)
+  if ql then
+    if ns.QuestLearn and ns.QuestLearn.OnShared and not ns.QuestLearn.OnShared(text, src) then
+      C.stats.dropped = C.stats.dropped + 1
+    else
+      C.stats.received = C.stats.received + 1
+    end
+    return
+  end
   if kind == "R:" then
     local body, reply = text, false
     if body:sub(-2) == ":q" then body, reply = body:sub(1, -3), true end

@@ -29,9 +29,14 @@ local FIX_SIGMA = 10        -- sigma horizontal máxima para considerar la posic
 local MIN_UPDATES = 5
 local REJECTS_TO_RESET = 8
 -- Suavizado de lo que se dibuja (no afecta al filtro): constantes de tiempo en segundos
-local SMOOTH_MOVING = 0.16    -- en marcha: sigue de cerca la predicción con velocidad
-local SMOOTH_STILL = 0.55     -- quieto: absorbe el ruido de las medidas
-local SMOOTH_HEADING = 0.12
+-- La flecha avanza sola con la velocidad suavizada y se corrige poco a poco hacia la posición
+-- del filtro: así no se queda atrás al correr y los saltos de cada medida se reparten.
+local SMOOTH_VEL = 0.15       -- velocidad con la que avanza la flecha
+local SMOOTH_MOVING = 0.25    -- en marcha: corrección hacia la posición del filtro
+local SMOOTH_STILL = 0.60     -- quieto: absorbe el ruido de las medidas
+local SMOOTH_DIR = 0.08       -- dirección de la marcha (de la que sale el rumbo sin GetPlayerFacing)
+local SMOOTH_HEADING = 0.10   -- giro de la flecha
+local MIN_DIR_SPEED = 1.5     -- yd/s: por debajo no se cambia el rumbo
 local SNAP_DIST2 = 25 ^ 2     -- saltos mayores (reajuste del filtro) se aplican sin suavizar
 
 local PIN_TYPE = (Enum and Enum.SuperTrackingMapPinType and Enum.SuperTrackingMapPinType.TaxiNode) or 2
@@ -52,6 +57,7 @@ local blockedUntil = 0
 local status = T("stopped")
 local paused = false
 local dispX, dispY, dispH, dispT
+local dispVX, dispVY, dirX, dirY   -- velocidad dibujada (pantalla) y dirección de marcha (mundo)
 local saved
 local heading
 local moving = false
@@ -384,8 +390,35 @@ motion:SetScript("OnEvent", function(_, event)
   end
 end)
 
+-- Con el mapa del juego a la vista (sin la planta de Dungeon Maps encima), cada cambio de
+-- seguimiento hace que el mapa quite y vuelva a poner todos sus pines de misión, y parpadean.
+-- Mientras tanto se deja el seguimiento que tenías y no se mide; con la planta delante, sí.
+local holding = false
+local function mapExposed()
+  local f = WorldMapFrame
+  if not (f and f.IsShown and f:IsShown()) then return false end
+  local W = ns.WorldMapLayer
+  return not (W and W.Covering and W.Covering())
+end
+
 driver:SetScript("OnUpdate", function()
   local now = GetTime()
+  if mapExposed() then
+    if not holding then
+      holding = true
+      restoreTracking(saved)
+      setMarkerHidden(false)
+      current, previous = nil, nil
+    end
+    status, paused = T("paused_map"), true
+    return
+  elseif holding then
+    holding = false
+    saved = rememberTracking()        -- por si mientras tanto elegiste seguir otra cosa
+    setMarkerHidden(true)
+    paused = false
+    status = T("searching")
+  end
   if now < blockedUntil then return end
   local ok, err = pcall(step, now)
   if not ok then
@@ -422,6 +455,7 @@ function L.Start(id, map)
   status, paused = T("searching"), false
   heading = nil
   dispX, dispY, dispH, dispT = nil, nil, nil, nil
+  dispVX, dispVY, dirX, dirY = 0, 0, 0, 0
   driver:Show()
   return true
 end
@@ -429,6 +463,7 @@ end
 function L.Stop()
   if not running then return end
   running, mapID = false, nil
+  holding = false
   driver:Hide()
   restoreTracking(saved)
   saved = nil
@@ -438,6 +473,12 @@ end
 
 function L.IsRunning() return running end
 
+-- Suavidad elegida (db.smoothing): multiplica las constantes de tiempo, del 50 al 200 %
+function L.SmoothFactor()
+  local v = tonumber(ns.db and ns.db.smoothing) or 1
+  return v < 0.5 and 0.5 or v > 2 and 2 or v
+end
+
 -- Devuelve x, y (pantalla, yardas), z, rumbo (rad, 0 = norte, antihorario), sigma, fiable
 function L.Get()
   if not running or not P or updates == 0 then return nil end
@@ -446,32 +487,49 @@ function L.Get()
   local X, Y = s[1] + s[4] * dt, s[2] + s[5] * dt
   local sig = sigmaH()
   local speed = sqrt(s[4] * s[4] + s[5] * s[5])
-  local facing = Call(GetPlayerFacing)
-  if facing then
-    heading = facing
-  elseif moving and speed > 1.2 then
-    heading = atan2(s[5], s[4])
-  end
   local fixed = updates >= MIN_UPDATES and sig <= FIX_SIGMA
   if paused then -- conserva el aviso de pausa
   elseif fixed then status = ("±%d yd"):format(math.floor(sig + 0.5))
   elseif updates > 0 then status = T("refining") end
   local x, y = ns.WorldToScreen(X, Y)
+  local vx, vy = ns.WorldToScreen(s[4], s[5])   -- la conversión es lineal: vale para velocidades
+  local gap = dispT and now - dispT or 0
+  local dt = min(gap, 0.25)
+  local m = L.SmoothFactor()
+  local function ease(tau) return 1 - exp(-dt / (tau * m)) end
 
-  -- Suavizado exponencial de lo que se muestra; el filtro sigue intacto
-  if not fixed or not dispX or (x - dispX) ^ 2 + (y - dispY) ^ 2 > SNAP_DIST2 then
-    dispX, dispY = x, y
-  elseif now > dispT then
-    local tau = (moving and speed > 1) and SMOOTH_MOVING or SMOOTH_STILL
-    local k = 1 - exp(-(now - dispT) / tau)
+  -- Lo que se dibuja (el filtro sigue intacto)
+  -- sin medida fiable, recién empezado, salto grande o nadie la ha leído en un rato: sin suavizar
+  if not fixed or not dispX or gap > 0.25 or (x - dispX) ^ 2 + (y - dispY) ^ 2 > SNAP_DIST2 then
+    dispX, dispY, dispVX, dispVY = x, y, vx, vy
+    dirX, dirY = s[4], s[5]
+  elseif dt > 0 then
+    local kv = ease(SMOOTH_VEL)
+    dispVX, dispVY = dispVX + (vx - dispVX) * kv, dispVY + (vy - dispVY) * kv
+    dispX, dispY = dispX + dispVX * dt, dispY + dispVY * dt
+    local k = ease((moving and speed > 1) and SMOOTH_MOVING or SMOOTH_STILL)
     dispX, dispY = dispX + (x - dispX) * k, dispY + (y - dispY) * k
+  end
+
+  -- Rumbo: el del juego si lo da; si no, la dirección suavizada de la marcha
+  local facing = Call(GetPlayerFacing)
+  if facing then
+    heading = facing
+  else
+    if dt > 0 then
+      local kd = ease(SMOOTH_DIR)
+      dirX, dirY = dirX + (s[4] - dirX) * kd, dirY + (s[5] - dirY) * kd
+    end
+    if moving and speed > MIN_DIR_SPEED and dirX * dirX + dirY * dirY > MIN_DIR_SPEED ^ 2 then
+      heading = atan2(dirY, dirX)
+    end
   end
   if heading then
     if not dispH or facing then
       dispH = heading
-    elseif now > dispT then
+    elseif dt > 0 then
       local d = (heading - dispH + pi) % (2 * pi) - pi
-      dispH = dispH + d * (1 - exp(-(now - dispT) / SMOOTH_HEADING))
+      dispH = dispH + d * ease(SMOOTH_HEADING)
     end
   end
   dispT = now

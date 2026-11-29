@@ -253,7 +253,7 @@ function A.Draw(style, parent, canvas, mask)
     local hw, hh = (f:GetWidth() or 0) / 2, (f:GetHeight() or 0) / 2
     local round = style == "mini" and mask
     for _, a in pairs(allies) do
-      local dx, dy = canvas:Project(a.x, a.y)
+      local dx, dy = canvas:Project(a.x, a.y, a.z)
       local wgt = canvas:FloorWeight((a.z or 0) - 4, (a.z or 0) + 4)
       local inside = math.abs(dx) <= hw and math.abs(dy) <= hh
       if round then inside = dx * dx + dy * dy <= (hw - 4) ^ 2 end

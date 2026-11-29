@@ -1,0 +1,534 @@
+-- Dungeon Maps · pergamino de misiones en el mapa M
+-- Dentro de una instancia, pegado por fuera al borde derecho de la ventana del mapa (dentro, bajo
+-- la fila de iconos, si no cabe en la pantalla), un pergamino de misión
+-- (Media/QuestParchment.tga, montado en PhotoCraft con el questbg-parchment de Forever) con las
+-- misiones de la instancia que son para ti: primero las de tu registro, con sus objetivos, y
+-- después las que aún puedes coger. Cada fila lleva el hexágono de misión ("!" para coger, "?"
+-- para entregar) y "[nivel] Título" en el color del juego con sombra, azul en las misiones propias
+-- de Forever. El pergamino llega hasta abajo de la ventana del mapa aunque haya pocas misiones.
+-- Clic en una fila: marca en el mapa dónde se coge o se entrega (la misma marca que el panel del
+-- atlas). La pestaña lateral del registro de misiones de Forever (questlog-tab-side), pegada al
+-- canto de fuera, lo pliega; plegado se sigue viendo el lomo del pergamino.
+
+local _, ns = ...
+local T = ns.T
+
+local QT = {}
+ns.QuestTracker = QT
+
+local PARCHMENT = "Interface\\AddOns\\DungeonMaps\\Media\\QuestParchment"
+local OPEN_W, SPINE_W = 300, 20
+local TAB_W, TAB_H, TAB_ICON, TAB_Y = 36, 42, 22, -34
+local TAB_ART = { base = "questlog-tab-side", hover = "questlog-tab-side-glow-hover",
+  select = "questlog-tab-side-glow-select", on = "questlog-tab-icon-quest", off = "questlog-tab-icon-quest-inactive" }
+local PAD_L, PAD_R, PAD_T = 26, 16, 14
+local ROW_GAP = 7
+local ICON = 24
+-- texto claro con sombra, como el seguimiento de misiones del juego
+local INK = { 1, 0.82, 0 }                 -- títulos (dorado)
+local INK_SOFT = { 0.92, 0.90, 0.84 }      -- objetivos
+local INK_DONE = { 0.35, 0.95, 0.35 }      -- objetivo cumplido / lista para entregar
+local INK_FOREVER = { 0.45, 0.72, 1 }      -- el toque azul de las misiones de Forever
+local HILITE = { 0.95, 0.70, 0.25 }
+
+local panel, arrowBtn, tab, title, more
+local rows = {}
+local mapID, dirty, wait = nil, true, 0
+local placedOutside       -- true: fuera del mapa, a la derecha; false: dentro
+
+local function db() return ns.db or {} end
+local function enabled() return db().questTracker ~= false end
+local function isOpen() return db().questTrackerOpen ~= false end
+
+local function ink(c)
+  return c[1], c[2], c[3]
+end
+
+-- letra del pergamino: sin contorno, solo una sombra marcada para leerse sobre el papel
+local function styleText(fs, font, size)
+  fs:SetFont(font, size, "")
+  fs:SetShadowOffset(1, -1)
+  fs:SetShadowColor(0, 0, 0, 1)
+end
+
+-- pieza de Forever de Data/ForeverArt.lua, volteada en horizontal si flip
+local function foreverArt(tex, name, flip)
+  local p = ns.ForeverArt and ns.ForeverArt[name]
+  if not p then return false end
+  tex:SetTexture(p[1])
+  if flip then tex:SetTexCoord(p[3], p[2], p[4], p[5]) else tex:SetTexCoord(p[2], p[3], p[4], p[5]) end
+  return true
+end
+
+local function hasTabArt()
+  for _, name in pairs(TAB_ART) do
+    if not (ns.ForeverArt and ns.ForeverArt[name]) then return false end
+  end
+  return true
+end
+
+local function hex(r, g, b)
+  return ("%02x%02x%02x"):format(math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
+end
+
+-- color del nivel: el de dificultad del juego
+local function levelInk(level)
+  local r, g, b = 1, 0.82, 0
+  if ns.QuestLoot.LevelColor then r, g, b = ns.QuestLoot.LevelColor(level) end
+  return r, g, b
+end
+
+local function objectives(id)
+  local CQ = C_QuestLog
+  if not (CQ and CQ.GetQuestObjectives) then return nil end
+  local ok, list = pcall(CQ.GetQuestObjectives, id)
+  return ok and type(list) == "table" and list or nil
+end
+
+---------------------------------------------------------------------------
+-- Filas
+---------------------------------------------------------------------------
+local function rowTip(self)
+  if not (GameTooltip and self.quest) then return end
+  local QL = ns.QuestLoot
+  GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+  GameTooltip:SetText(self.titleText or "", 1, 0.82, 0)
+  local spot = QL.Spot(self.quest)
+  local where = spot and QL.PlaceName and QL.PlaceName(spot.place)
+  if where then
+    GameTooltip:AddLine(T(spot.role == "start" and "ql_giver" or "ql_ender", where), 1, 1, 1, true)
+  end
+  if QL.IsForever(self.quest) then
+    GameTooltip:AddLine(T("ql_forever"), QL.FOREVER[1], QL.FOREVER[2], QL.FOREVER[3], true)
+  end
+  GameTooltip:AddLine(T("ql_click_mark"), 0.6, 0.6, 0.6, true)
+  GameTooltip:AddLine(T("ql_share_click"), 0.6, 0.6, 0.6, true)
+  GameTooltip:Show()
+end
+
+local function row(i)
+  local r = rows[i]
+  if r then return r end
+  r = CreateFrame("Button", nil, panel)
+  r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  r.hl = r:CreateTexture(nil, "BACKGROUND")
+  r.hl:SetPoint("TOPLEFT", -6, 2)
+  r.hl:SetPoint("BOTTOMRIGHT", 4, -2)
+  r.hl:SetColorTexture(HILITE[1], HILITE[2], HILITE[3], 0.22)
+  r.hl:Hide()
+  r.icon = r:CreateTexture(nil, "ARTWORK")
+  r.icon:SetSize(ICON, ICON)
+  r.icon:SetPoint("TOPLEFT", -2, 3)
+  r.name = r:CreateFontString(nil, "OVERLAY")
+  styleText(r.name, ns.FONT_TEXT, 13)
+  r.name:SetJustifyH("LEFT")
+  r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 4, -4)
+  r.name:SetPoint("RIGHT", r, "RIGHT", 0, 0)
+  r.obj = r:CreateFontString(nil, "OVERLAY")
+  styleText(r.obj, ns.FONT_TEXT, 12)
+  r.obj:SetJustifyH("LEFT")
+  r.obj:SetSpacing(2)
+  r.obj:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 6, -3)
+  r.obj:SetPoint("RIGHT", r, "RIGHT", 0, 0)
+  r:SetScript("OnEnter", function(self)
+    self.hover = true
+    self.hl:Show()
+    rowTip(self)
+  end)
+  r:SetScript("OnLeave", function(self)
+    self.hover = false
+    self.hl:SetShown(self.focused or false)
+    if GameTooltip then GameTooltip:Hide() end
+  end)
+  r:SetScript("OnClick", function(self, button)
+    if not (self.quest and mapID) then return end
+    local QL = ns.QuestLoot
+    -- clic derecho: compartirla (al grupo si la llevas; si no, su enlace en el chat)
+    if button == "RightButton" then QL.Share(self.quest) return end
+    local on = QL.focus[mapID] ~= self.quest[1]
+    QL.focus[mapID] = on and self.quest[1] or nil
+    if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.IG_QUEST_LOG_OPEN or 875) end
+    -- si quien la da o la recoge está fuera, se pasa al mapa del juego con la marca en su sitio
+    if ns.QuestPin then
+      if on then ns.QuestPin.Show(self.quest) else ns.QuestPin.Clear(self.quest[1]) end
+    end
+    QT.Update(mapID, true)
+  end)
+  rows[i] = r
+  return r
+end
+
+-- lista ordenada: las del registro (listas para entregar primero) y después las disponibles
+local function questList(mid)
+  local QL = ns.QuestLoot
+  local ready, log, avail = {}, {}, {}
+  for _, q in ipairs(QL.Quests(mid)) do
+    if QL._forMe(q) then
+      local st = QL.Status(q[1])
+      if st == "ready" then ready[#ready + 1] = q
+      elseif st == "log" then log[#log + 1] = q
+      elseif st == nil then avail[#avail + 1] = q end
+    end
+  end
+  for _, q in ipairs(log) do ready[#ready + 1] = q end
+  for _, q in ipairs(avail) do ready[#ready + 1] = q end
+  return ready
+end
+QT._questList = questList
+
+local function paintRow(r, q)
+  local QL = ns.QuestLoot
+  local tex, coords, gray, dim = QL.StatusIcon(q[1])
+  r.icon:SetTexture(tex)
+  if coords then r.icon:SetTexCoord(coords[1], coords[2], coords[3], coords[4]) else r.icon:SetTexCoord(0, 1, 0, 1) end
+  r.icon:SetDesaturated(gray and true or false)
+  r.icon:SetAlpha(dim and 0.75 or 1)
+  local level = (q[2] or 0) > 0 and q[2] or nil
+  r.titleText = QL.Title(q)
+  local lvl = level and ("|cff%s[%d]|r "):format(hex(levelInk(level)), level) or ""
+  r.name:SetText(lvl .. r.titleText)
+  r.name:SetTextColor(ink(QL.IsForever(q) and INK_FOREVER or INK))
+  -- objetivos de las que llevas (como un rastreador de misiones con todos los objetivos)
+  local lines = {}
+  local st = QL.Status(q[1])
+  if st == "log" or st == "ready" then
+    for _, o in ipairs(objectives(q[1]) or {}) do
+      if o.text and o.text ~= "" then
+        lines[#lines + 1] = ("|cff%s- %s|r"):format(hex(ink(o.finished and INK_DONE or INK_SOFT)), o.text)
+      end
+    end
+    if st == "ready" and #lines == 0 then
+      lines[1] = ("|cff%s- %s|r"):format(hex(ink(INK_DONE)), T("ql_ready"))
+    end
+  end
+  r.obj:SetText(table.concat(lines, "\n"))
+  r.obj:SetShown(#lines > 0)
+  r.focused = QL.focus[mapID] == q[1]
+  r.hl:SetShown(r.focused or r.hover or false)
+  local h = math.max(ICON, (r.name:GetStringHeight() or 15) + 6)
+  if #lines > 0 then h = h + (r.obj:GetStringHeight() or (#lines * 13)) + 4 end
+  r:SetHeight(h)
+  return h
+end
+
+---------------------------------------------------------------------------
+-- Pergamino
+---------------------------------------------------------------------------
+local function layout()
+  local open = isOpen()
+  panel:SetWidth(open and OPEN_W or SPINE_W)
+  -- plegado: solo el lomo izquierdo del pergamino
+  panel.bg:SetTexCoord(0, open and 1 or (SPINE_W / OPEN_W), 0, 1)
+  if tab then
+    -- la pestaña va en el canto de fuera: a la derecha si el pergamino está fuera del mapa, a la
+    -- izquierda (volteada) si está dentro
+    local flip = not placedOutside
+    tab:ClearAllPoints()
+    if flip then tab:SetPoint("TOPRIGHT", panel, "TOPLEFT", 3, TAB_Y)
+    else tab:SetPoint("TOPLEFT", panel, "TOPRIGHT", -3, TAB_Y) end
+    foreverArt(tab.base, TAB_ART.base, flip)
+    foreverArt(tab.glow, TAB_ART.select, flip)
+    foreverArt(tab.hl, TAB_ART.hover, flip)
+    foreverArt(tab.icon, open and TAB_ART.on or TAB_ART.off)
+    tab.icon:ClearAllPoints()
+    tab.icon:SetPoint("CENTER", tab, "CENTER", flip and -2 or 2, 0)
+    tab.glow:SetShown(open)
+  else
+    local dir = open and "Next" or "Prev"
+    arrowBtn:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. dir .. "Page-Up")
+    arrowBtn:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. dir .. "Page-Down")
+  end
+  title:SetShown(open)
+  if not open then
+    for _, r in ipairs(rows) do r:Hide() end
+    more:Hide()
+  end
+end
+
+-- fuera del mapa, pegado a la derecha de su ventana; dentro, bajo los iconos, si no cabe
+local function place()
+  local map = WorldMapFrame
+  local right = map and map.GetRight and map:GetRight()
+  local screen = UIParent and UIParent.GetRight and UIParent:GetRight()
+  local outside = right and screen and (right + OPEN_W + TAB_W + 4 <= screen) or false
+  if outside == placedOutside then return end
+  placedOutside = outside
+  panel:ClearAllPoints()
+  if outside then
+    panel:SetPoint("TOPLEFT", map, "TOPRIGHT", 2, -2)
+  else
+    panel:SetPoint("TOPRIGHT", panel.inside, "TOPRIGHT", -6, -46)
+  end
+end
+
+local function build(parent)
+  -- hijo de UIParent para poder salir del mapa (la capa del mapa recorta lo que se sale)
+  panel = CreateFrame("Frame", "DungeonMapsQuestScroll", UIParent)
+  panel.inside = parent
+  panel:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -6, -46)
+  panel:SetSize(OPEN_W, 120)
+  if parent.HookScript then parent:HookScript("OnHide", function() panel:Hide() end) end
+  panel:EnableMouse(true)
+  panel.bg = panel:CreateTexture(nil, "BACKGROUND")
+  panel.bg:SetAllPoints()
+  panel.bg:SetTexture(PARCHMENT)
+  -- sombra suave detrás, para despegarlo del mapa
+  local shade = panel:CreateTexture(nil, "BACKGROUND", nil, -1)
+  shade:SetPoint("TOPLEFT", -3, 3)
+  shade:SetPoint("BOTTOMRIGHT", 3, -5)
+  shade:SetColorTexture(0, 0, 0, 0.35)
+
+  arrowBtn = CreateFrame("Button", nil, panel)
+  if hasTabArt() then
+    -- pestaña lateral del registro de misiones: fondo, brillo de abierta, brillo al pasar y libro
+    tab = arrowBtn
+    tab:SetSize(TAB_W, TAB_H)
+    tab.base = tab:CreateTexture(nil, "BACKGROUND")
+    tab.base:SetAllPoints()
+    tab.glow = tab:CreateTexture(nil, "ARTWORK", nil, 1)
+    tab.glow:SetAllPoints()
+    tab.icon = tab:CreateTexture(nil, "ARTWORK", nil, 2)
+    tab.icon:SetSize(TAB_ICON, TAB_ICON)
+    tab.hl = tab:CreateTexture(nil, "HIGHLIGHT")
+    tab.hl:SetAllPoints()
+    tab:SetScript("OnMouseDown", function() tab.icon:SetAlpha(0.8) end)
+    tab:SetScript("OnMouseUp", function() tab.icon:SetAlpha(1) end)
+  else
+    arrowBtn:SetSize(26, 26)
+    arrowBtn:SetPoint("TOPLEFT", panel, "TOPLEFT", -10, -6)
+    arrowBtn:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+  end
+  arrowBtn:SetScript("OnClick", function()
+    ns.db.questTrackerOpen = not isOpen()
+    if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB or 841) end
+    QT.Update(mapID, true)
+  end)
+  arrowBtn:SetScript("OnEnter", function(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:SetText(T(isOpen() and "qt_collapse" or "qt_expand"), 1, 1, 1)
+    GameTooltip:Show()
+  end)
+  arrowBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+
+  title = panel:CreateFontString(nil, "OVERLAY")
+  styleText(title, ns.FONT_TITLE, 18)
+  title:SetJustifyH("LEFT")
+  title:SetPoint("TOPLEFT", PAD_L, -PAD_T)
+  title:SetPoint("RIGHT", -PAD_R, 0)
+
+  more = panel:CreateFontString(nil, "OVERLAY")
+  styleText(more, ns.FONT_TEXT, 12)
+  more:SetJustifyH("RIGHT")
+  more:SetPoint("BOTTOMRIGHT", -PAD_R, 10)
+  more:Hide()
+  QT.frame = panel
+  panel:Hide()
+end
+
+-- coloca el pergamino en el mapa M (WorldMapLayer lo llama al construir la capa)
+function QT.Attach(parent)
+  if not panel then build(parent) end
+  return panel
+end
+
+function QT.Refresh() dirty = true end
+
+-- se llama desde el mapa M cada medio segundo (y al momento con force)
+function QT.Update(mid, force)
+  if not panel then return end
+  if mid ~= mapID then mapID = mid; dirty = true end
+  local t = GetTime and GetTime() or 0
+  if not force and not dirty and t < wait then return end
+  wait = t + 1
+  dirty = false
+  local list = (enabled() and mid) and questList(mid) or {}
+  if #list == 0 then panel:Hide() return end
+  place()
+  -- alto contraste: el papel más oscuro bajo la letra clara
+  local k = db().highContrast and 0.6 or 1
+  panel.bg:SetVertexColor(k, k, k)
+  panel:Show()
+  layout()
+  title:SetTextColor(ink(INK))
+  title:SetText(T("qt_title") .. "  |cffd8d0c0(" .. #list .. ")|r")
+  -- todo el alto de la ventana del mapa (dentro, hasta abajo bajo la fila de iconos), abierto o
+  -- plegado, aunque las misiones no lleguen al final
+  local parentH = (placedOutside and WorldMapFrame and WorldMapFrame:GetHeight())
+    or (panel.inside and panel.inside:GetHeight()) or 600
+  local maxH = math.max(160, (parentH or 600) - (placedOutside and 4 or 52))
+  if not isOpen() then
+    panel:SetHeight(maxH)
+    return
+  end
+  local y = PAD_T + (title:GetStringHeight() or 16) + 10
+  local shown = 0
+  for i, q in ipairs(list) do
+    local r = row(i)
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD_L, -y)
+    r:SetPoint("RIGHT", panel, "RIGHT", -PAD_R, 0)
+    r.quest = q
+    local h = paintRow(r, q)
+    if shown == i - 1 and (i == 1 or y + h + 28 <= maxH) then
+      r:Show()
+      y = y + h + ROW_GAP
+      shown = i
+    else
+      r:Hide()
+    end
+  end
+  for i = #list + 1, #rows do rows[i]:Hide() end
+  local rest = #list - shown
+  if rest > 0 then
+    more:SetTextColor(ink(INK_SOFT))
+    more:SetText(T("qt_more", rest))
+    more:Show()
+    y = y + 16
+  else
+    more:Hide()
+  end
+  panel:SetHeight(maxH)
+end
+
+function QT.IsShown() return panel and panel:IsShown() or false end
+function QT.IsOpen() return isOpen() end
+function QT.Hide() if panel then panel:Hide() end end
+
+---------------------------------------------------------------------------
+-- Marca de misión en el mapa normal del juego (ns.QuestPin)
+---------------------------------------------------------------------------
+-- Al hacer clic en una misión (panel de misiones del atlas o este pergamino) cuyo sitio está
+-- fuera de la mazmorra (quien la da o quien la recoge en una ciudad o una zona), se hace como el
+-- diario de mazmorras: punto de ruta del juego en ese sitio (seguido fuera de las instancias), el
+-- mapa del juego abierto en esa zona sin el plano de la mazmorra encima, y el hexágono de misión
+-- ("!" para cogerla, "?" para entregarla) con un aro que late. La marca se queda hasta que la
+-- coges, la entregas, la vuelves a pulsar o recargas la interfaz.
+-- (Va en este archivo y no en uno propio: los archivos nuevos del .toc solo se leen al arrancar
+-- el juego, no con /reload.)
+local QP = {}
+ns.QuestPin = QP
+
+local SIZE = 34            -- lado del hexágono en pantalla
+local PULSE = 1.4          -- segundos por latido del aro
+
+local pin, target          -- target = { qid, map, x, y, role, who }
+
+local function canvas()
+  local f = WorldMapFrame
+  if not f then return nil end
+  if f.GetCanvas then
+    local ok, c = pcall(f.GetCanvas, f)
+    if ok and type(c) == "table" then return c end
+  end
+  local c = f.ScrollContainer and f.ScrollContainer.Child
+  return type(c) == "table" and c or nil
+end
+
+local function shownMap()
+  local f = WorldMapFrame
+  if not (f and f.IsShown and f:IsShown() and f.GetMapID) then return nil end
+  local ok, id = pcall(f.GetMapID, f)
+  return ok and id or nil
+end
+
+local function build()
+  local c = canvas()
+  if not c then return nil end
+  pin = CreateFrame("Frame", "DungeonMapsQuestPin", c)
+  pin:SetSize(SIZE, SIZE)
+  pin:SetFrameLevel(math.min(9000, (c:GetFrameLevel() or 0) + 3000))
+  pin:EnableMouse(true)
+  -- aro que late debajo del hexágono
+  pin.ring = pin:CreateTexture(nil, "BACKGROUND")
+  pin.ring:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
+  pin.ring:SetVertexColor(1, 0.82, 0.25)
+  pin.ring:SetPoint("CENTER")
+  pin.shadow = pin:CreateTexture(nil, "BORDER")
+  pin.shadow:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
+  pin.shadow:SetVertexColor(0, 0, 0, 0.55)
+  pin.shadow:SetSize(SIZE * 0.95, SIZE * 0.95)
+  pin.shadow:SetPoint("CENTER", 1, -2)
+  pin.hex = pin:CreateTexture(nil, "ARTWORK")
+  pin.hex:SetAllPoints()
+  pin.hex:SetTexture(ns.QuestLoot.HEX)
+  pin.t = 0
+  pin:SetScript("OnUpdate", function(self, elapsed)
+    QP.Place()
+    self.t = (self.t + elapsed) % PULSE
+    local k = self.t / PULSE
+    local s = SIZE * (1.1 + 0.9 * k)
+    self.ring:SetSize(s, s)
+    self.ring:SetAlpha(0.75 * (1 - k))
+  end)
+  pin:SetScript("OnEnter", function(self)
+    if not (GameTooltip and target) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(target.title or "", 1, 0.82, 0)
+    if target.who then
+      GameTooltip:AddLine(T(target.role == "start" and "ql_giver" or "ql_ender", target.who), 1, 1, 1, true)
+    end
+    GameTooltip:AddLine(T("qp_clear_tip"), 0.6, 0.6, 0.6, true)
+    GameTooltip:Show()
+  end)
+  pin:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  pin:SetScript("OnMouseUp", function(_, button)
+    if button == "RightButton" then QP.Clear() end
+  end)
+  pin:Hide()
+  return pin
+end
+
+-- coloca la marca sobre el mapa abierto (solo si es el de la misión), del mismo tamaño en
+-- pantalla con cualquier zoom
+function QP.Place()
+  if not (pin and target) then return end
+  local c = canvas()
+  if not c or shownMap() ~= target.map then pin:SetAlpha(0) return end
+  pin:SetAlpha(1)
+  local s = (c.GetScale and c:GetScale()) or 1
+  if s <= 0 then s = 1 end
+  pin:SetScale(1 / s)
+  pin:ClearAllPoints()
+  pin:SetPoint("CENTER", c, "TOPLEFT", target.x * c:GetWidth() * s, -target.y * c:GetHeight() * s)
+end
+
+-- abre el mapa del juego en la zona de un sitio de la misión (place/role; si no se dan, el que
+-- importa ahora: quien la da sin cogerla, quien la recoge si la llevas), la marca y pone el punto de
+-- ruta del juego; false si el sitio no está fuera (entonces la marca el plano de la mazmorra)
+function QP.Show(q, place, role)
+  local QL = ns.QuestLoot
+  if type(q) ~= "table" then return false end
+  if type(place) ~= "table" then place = nil end
+  local spot = (q and place) and { place = place, role = role or "start" } or (q and QL.Spot(q))
+  local w = spot and spot.place and spot.place.w
+  if not (w and w[1] and w[2] and w[3]) or not WorldMapFrame then return false end
+  target = { qid = q[1], map = w[1], x = w[2], y = w[3], role = spot.role,
+    who = QL.PlaceName(spot.place), title = QL.Title(q) }
+  if not pin and not build() then return false end
+  local coords = spot.role == "start" and QL.HEX_BANG or QL.HEX_ASK
+  pin.hex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+  -- el mapa del juego: abrirlo, apartar el plano de la mazmorra y poner la zona
+  if not WorldMapFrame:IsShown() then
+    if not (OpenWorldMap and pcall(OpenWorldMap, w[1])) then
+      if ShowUIPanel then pcall(ShowUIPanel, WorldMapFrame) else WorldMapFrame:Show() end
+    end
+  end
+  if ns.WorldMapLayer and ns.WorldMapLayer.ShowWorld then ns.WorldMapLayer.ShowWorld() end
+  if WorldMapFrame.SetMapID then pcall(WorldMapFrame.SetMapID, WorldMapFrame, w[1]) end
+  pin:Show()
+  QP.Place()
+  QL.Waypoint(w, target.who)
+  if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.MAP_PING or 3175) end
+  return true
+end
+
+-- quita la marca (todas, o solo la de esa misión)
+function QP.Clear(qid)
+  if qid and not (target and target.qid == qid) then return end
+  target = nil
+  if pin then pin:Hide() end
+end
+
+function QP.Target() return target end
+function QP.Frame() return pin end

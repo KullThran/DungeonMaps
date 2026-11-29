@@ -130,16 +130,16 @@ B[109] = {
     {2952, 2, "Atal'alarion", {frFR = "Atal’alarion", koKR = "아탈알라리온", ruRU = "Атал'аларион", zhCN = "阿塔拉利恩", zhTW = "阿塔拉利恩"}, {}, false, 7873, 2},
     {488, 3, "Jammal'an the Prophet", {deDE = "Jammal'an der Prophet", esES = "Jammal'an el Profeta", esMX = "Jammal'an el Profeta", frFR = "Jammal’an le Prophète", koKR = "예언자 잠말란", ptBR = "Jammal'an, o Profeta", ruRU = "Джаммал'ан Пророк", zhCN = "预言者迦玛兰", zhTW = "預言者迦瑪蘭"}, {{85.7,426.7,-88.1}}, false, 6708, 0},
     {486, 4, "Dreamscythe", {deDE = "Traumsense", esES = "Guadañasueños", esMX = "Segasueños", frFR = "Fauche-rêve", koKR = "드림사이드", ptBR = "Darquimeros", ruRU = "Жнец Снов", zhCN = "德姆塞卡尔", zhTW = "德姆塞卡爾"}, {{-69,422.6,-57.8}}, false, 7553, 0},
-    {2953, 5, "Festering Rotslime", {deDE = "Schwärender Faulschleim", esES = "Baba putrefacta purulenta", esMX = "Putrilimo purulento", frFR = "Pourriture gélatineuse purulente", koKR = "곪아가는 부식수액", ptBR = "Podridão Supurante", ruRU = "Гнойная гнилослизь", zhCN = "腐溃烂泥", zhTW = "潰爛腐泥"}, {}, false, 0, 2},
+    {2953, 5, "Festering Rotslime", {deDE = "Schwärender Faulschleim", esES = "Baba putrefacta purulenta", esMX = "Putrilimo purulento", frFR = "Pourriture gélatineuse purulente", koKR = "곪아가는 부식수액", ptBR = "Podridão Supurante", ruRU = "Гнойная гнилослизь", zhCN = "腐溃烂泥", zhTW = "潰爛腐泥"}, {}, false, 119351, 2},
     {487, 6, "Weaver", {deDE = "Wirker", esES = "Sastrón", esMX = "Sastrón", frFR = "Tisserand", koKR = "위버", ptBR = "Tecelão", ruRU = "Ткачик", zhCN = "德拉维沃尔", zhTW = "德拉維沃爾"}, {{-117.5,428.5,-58.2}}, false, 6375, 0},
-    {2954, 7, "Atal'ai Defenders", {deDE = "Verteidiger der Atal'ai", esES = "Defensores Atal'ai", esMX = "Defensores de Atal'ai", frFR = "Défenseurs atal’ai", koKR = "아탈라이 파수병", ptBR = "Defensores Atal'ai", ruRU = "Защитники Атал'ай", zhCN = "阿塔莱防御者", zhTW = "阿塔萊防衛者"}, {}, false, 0, 2},
+    {2954, 7, "Atal'ai Defenders", {deDE = "Verteidiger der Atal'ai", esES = "Defensores Atal'ai", esMX = "Defensores de Atal'ai", frFR = "Défenseurs atal’ai", koKR = "아탈라이 파수병", ptBR = "Defensores Atal'ai", ruRU = "Защитники Атал'ай", zhCN = "阿塔莱防御者", zhTW = "阿塔萊防衛者"}, {}, false, 6698, 2},
     {3584, 8, "Shade of Eranikus", {deDE = "Eranikus' Schemen", esES = "Sombra de Eranikus", esMX = "Sombra de Eranikus", frFR = "Ombre d’Eranikus", koKR = "에라니쿠스의 사령", ptBR = "Vulto de Erânicos", ruRU = "Тень Эраникуса", zhCN = "伊兰尼库斯的阴影", zhTW = "伊蘭尼庫斯之影"}, {{34,660,-90.8}}, false, 7806, 0},
     {3585, 9, "Hazzas", {koKR = "하자스", ruRU = "Хаззас", zhCN = "哈扎斯", zhTW = "哈札斯"}, {{-131.6,649.7,-90.8}}, {-131.6,649.7,-90.8,-131.5,665.8,-90.8,-107.9,673.3,-90.8,-84,673.4,-90.8,-60.2,665.7,-90.8,-60,649.8,-90.8,-84,641.7,-90.8,-107.9,641.7,-90.8}, 9584, 0},
     {3586, 10, "Morphaz", {koKR = "몰파즈", ruRU = "Морфаз", zhCN = "摩弗拉斯", zhTW = "摩弗拉斯"}, {{-122.1,646.5,-90.8}}, {-131.6,649.7,-90.8,-131.5,665.8,-90.8,-107.9,673.3,-90.8,-84,673.4,-90.8,-60.2,665.7,-90.8,-60,649.8,-90.8,-84,641.7,-90.8,-107.9,641.7,-90.8}, 7975, 0},
   },
   rares = {
   },
-  portraits = {[2952] = 7873},
+  portraits = {[2952] = 7873, [2953] = 119351, [2954] = 6698},
 }
 B[129] = {
   bosses = {
@@ -229,7 +229,7 @@ B[230] = {
     {239, 13, "Phalanx", {esES = "Falange", esMX = "Falange", frFR = "Phalange", koKR = "팔란스", ptBR = "Falange", ruRU = "Фаланг", zhCN = "法拉克斯", zhTW = "法拉克斯"}, {{230.1,-847.8,-43.6}}, false, 8177, 0},
     {240, 14, "Ribbly Screwspigot", {deDE = "Ribbly Schraubstutz", esES = "Ribbly Llavenrosca", esMX = "Ribbly Llavenrosca", frFR = "Ribbly Fermevanne", koKR = "리블리 스크류스피곳", ptBR = "Ribas Parafuseta", ruRU = "Риббли Крутипроб", zhCN = "雷布里·斯库比格特", zhTW = "雷布里·斯庫比格特"}, {{167.7,-878.5,-49.7}}, false, 8667, 0},
     {241, 15, "Plugger Spazzring", {deDE = "Stöpsel Zapfring", esES = "Plugger Aropatoso", esMX = "Plugger Aropatoso", frFR = "Lanfiche Brouillecircuit", koKR = "플러거 스파즈링", ptBR = "Birra Guardachave", ruRU = "Штоппор Наливалс", zhCN = "普拉格", zhTW = "普拉格"}, {{177.9,-888.5,-43}}, false, 8652, 0},
-    {2791, 16, "The Vault", {deDE = "Das Gewölbe", esES = "Las Arcas", esMX = "Las Arcas", frFR = "Le Coffre", koKR = "아이언포지 은행", ptBR = "A Caixa-forte", ruRU = "Свод", zhCN = "银行", zhTW = "銀行"}, {{322,-840,-49.1}}, false, 0, 1},
+    {2791, 16, "The Vault", {deDE = "Das Gewölbe", esES = "Las Arcas", esMX = "Las Arcas", frFR = "Le Coffre", koKR = "아이언포지 은행", ptBR = "A Caixa-forte", ruRU = "Свод", zhCN = "银行", zhTW = "銀行"}, {{322,-840,-49.1}}, false, 8655, 1},
     {242, 17, "Ambassador Flamelash", {deDE = "Botschafter Flammenschlag", esES = "Embajador Latifuego", esMX = "Embajador Latifuego", frFR = "Ambassadeur Cinglefouet", koKR = "사자 화염채찍", ptBR = "Embaixador Fogaçoite", ruRU = "Посол Огнехлыст", zhCN = "弗莱拉斯大使", zhTW = "弗萊拉斯大使"}, {{239,-1009.8,-61.3}}, false, 8329, 0},
     {243, 18, "The Seven", {deDE = "Die Sieben", esES = "Los Siete", esMX = "Los siete", frFR = "Les Sept", koKR = "일곱 현자", ptBR = "Os Sete", ruRU = "Семеро", zhCN = "黑铁七贤", zhTW = "七賢"}, {{246.1,-1226.7,-85.6}}, false, 8686, 0},
     {244, 19, "Magmus", {koKR = "마그무스", ruRU = "Магмус", zhCN = "玛格姆斯", zhTW = "瑪格姆斯"}, {{659.3,-1380.7,-92}}, false, 12162, 0},
@@ -301,14 +301,14 @@ B[329] = {
     {484, 13, "Baron Rivendare", {esES = "Barón Osahendido", esMX = "Barón Osahendido", frFR = "Baron Vaillefendre", koKR = "남작 리븐데어", ptBR = "Barão Rivendare", ruRU = "Барон Ривендер", zhCN = "瑞文戴尔男爵", zhTW = "瑞文戴爾男爵"}, {{3336.3,-4035.8,115.1}}, false, 10729, 0},
     {2795, 14, "Black Guard Swordsmith", {deDE = "Schwertschmied der schwarzen Wache", esES = "Armero Guardia Negra", esMX = "Armero Guardia Negra", frFR = "Fabricant d’épées de la Garde noire", koKR = "검은호위대 검제작자", ptBR = "Cuteleiro da Guarda Negra", ruRU = "Оружейник Черной Стражи", zhCN = "黑衣守卫铸剑师", zhTW = "黑衣守衛劍類鍛造師"}, {{3706.2,-3820.7,143.5}}, false, 775, 0},
     {2796, 15, "Crimson Hammersmith", {deDE = "Purpurroter Hammerschmied", esES = "Forjamartillos Carmesí", esMX = "Forjador de martillos carmesí", frFR = "Forgeur de marteaux cramoisi", koKR = "진홍십자군 대장장이", ptBR = "Forjador de Martelos Carmesim", ruRU = "Молотобоец из Багрового легиона", zhCN = "红衣铸锤师", zhTW = "紅衣鑄錘師"}, {{3003.7,-3571.2,125}}, false, 10637, 0},
-    {2797, 16, "Ezra Grimm", {koKR = "에즈라 그림", ptBR = "Ezra Carranca", ruRU = "Эзра Гримм", zhCN = "艾兹拉·格里姆", zhTW = "艾茲拉‧格里姆"}, {}, false, 0, 2},
+    {2797, 16, "Ezra Grimm", {koKR = "에즈라 그림", ptBR = "Ezra Carranca", ruRU = "Эзра Гримм", zhCN = "艾兹拉·格里姆", zhTW = "艾茲拉‧格里姆"}, {}, false, 10475, 2},
     {2798, 17, "Postmaster Malown", {deDE = "Postmeister Malown", esES = "Jefe de correos Gassol", esMX = "Jefe de correos Gassol", frFR = "Postier Malown", koKR = "우체국장 말로운", ptBR = "Chefe do Correio Malown", ruRU = "Почтальон Мэлоун", zhCN = "邮差马龙", zhTW = "郵政局長瑪羅恩"}, {}, false, 10669, 2},
     {2799, 18, "Skul", {frFR = "Krân", koKR = "스컬", ptBR = "Kranio", ruRU = "Череп", zhCN = "斯库尔", zhTW = "斯庫爾"}, {{3486.8,-3603.6,135.9}, {3318.1,-3481.7,130.7}}, false, 2606, 0},
     {2800, 19, "Stonespine", {deDE = "Steinbuckel", esES = "Pidrespina", esMX = "Pidrespina", frFR = "Échine-de-pierre", koKR = "뾰족바위", ptBR = "Petrespáduas", ruRU = "Каменный Гребень", zhCN = "石脊", zhTW = "石脊"}, {{3615,-3841.9,145.1}}, {3615,-3841.9,145.1,3623.7,-3833.6,145.4,3644.6,-3812.1,146.6,3623.7,-3833.6,145.4,3615.2,-3841.7,145.1,3602.3,-3849.2,143.6,3578.3,-3863.6,141.4,3543.3,-3877,137.9,3522.9,-3872,138.4,3543.3,-3877,138,3578.3,-3863.6,141.4,3602.1,-3849.3,143.6,3615,-3841.9,145.1}, 7856, 0},
   },
   rares = {
   },
-  portraits = {[474] = 571, [2798] = 10669},
+  portraits = {[474] = 571, [2797] = 10475, [2798] = 10669},
 }
 B[349] = {
   bosses = {
@@ -443,13 +443,13 @@ B[533] = {
 }
 B[2784] = {
   bosses = {
-    {3023, 1, "Grimroot", {deDE = "Grimmwurzel", esES = "Sombrirraíz", esMX = "Sombraíz", frFR = "Tristeracine", koKR = "암울뿌리", ptBR = "Broterror", ruRU = "Мрачнокорень", zhCN = "晦根", zhTW = "獰根"}, {}, false, 0, 2},
-    {3028, 2, "Destructor's Wraith", {deDE = "Gespenst des Zerstörers", esES = "Ánima del Destructor", esMX = "Espectro del destructor", frFR = "Âme en peine du Destructeur", koKR = "파괴자의 망령", ptBR = "Aparição do Destruidor", ruRU = "Призрак Разрушителя", zhCN = "毁灭者的幻影", zhTW = "毀滅者的怨靈"}, {}, false, 0, 2},
-    {3029, 3, "Zilbagob", {koKR = "질바고브", ruRU = "Зилбагоб", zhCN = "吉尔巴格布", zhTW = "吉爾巴戈布"}, {}, false, 0, 2},
-    {3030, 4, "Pyranis", {koKR = "피라니스", ruRU = "Пиранис", zhCN = "派拉尼斯", zhTW = "派蘭尼斯"}, {}, false, 0, 2},
-    {3024, 5, "Diathorus the Seeker", {deDE = "Diathorus der Sucher", esES = "Diathorus el Buscador", esMX = "Diathorus el Buscador", frFR = "Diathorus le Chercheur", koKR = "수색자 디아토루스", ptBR = "Diathorus, o Inquisidor", ruRU = "Диатор Ищейка", zhCN = "搜寻者迪亚索鲁斯", zhTW = "『追尋者』迪亞索魯斯"}, {}, false, 0, 2},
-    {3031, 6, "Hellscream's Phantom", {deDE = "Höllschreis Phantom", esES = "Espectro de Grito Infernal", esMX = "Fantasma Grito Infernal", frFR = "Fantôme de Hurlenfer", koKR = "헬스크림의 악령", ptBR = "Fantasma de Grito Infernal", ruRU = "Фантом Адского Крика", zhCN = "地狱咆哮的幻灵", zhTW = "地獄吼的幻影"}, {}, false, 0, 2},
-    {3080, 7, "Azgaloth", {koKR = "아즈갈로스", ruRU = "Азгалот", zhCN = "阿兹加洛斯", zhTW = "亞茲加洛斯"}, {}, false, 0, 2},
+    {3023, 1, "Grimroot", {deDE = "Grimmwurzel", esES = "Sombrirraíz", esMX = "Sombraíz", frFR = "Tristeracine", koKR = "암울뿌리", ptBR = "Broterror", ruRU = "Мрачнокорень", zhCN = "晦根", zhTW = "獰根"}, {}, false, 121733, 2},
+    {3028, 2, "Destructor's Wraith", {deDE = "Gespenst des Zerstörers", esES = "Ánima del Destructor", esMX = "Espectro del destructor", frFR = "Âme en peine du Destructeur", koKR = "파괴자의 망령", ptBR = "Aparição do Destruidor", ruRU = "Призрак Разрушителя", zhCN = "毁灭者的幻影", zhTW = "毀滅者的怨靈"}, {}, false, 121410, 2},
+    {3029, 3, "Zilbagob", {koKR = "질바고브", ruRU = "Зилбагоб", zhCN = "吉尔巴格布", zhTW = "吉爾巴戈布"}, {}, false, 121882, 2},
+    {3030, 4, "Pyranis", {koKR = "피라니스", ruRU = "Пиранис", zhCN = "派拉尼斯", zhTW = "派蘭尼斯"}, {}, false, 121845, 2},
+    {3024, 5, "Diathorus the Seeker", {deDE = "Diathorus der Sucher", esES = "Diathorus el Buscador", esMX = "Diathorus el Buscador", frFR = "Diathorus le Chercheur", koKR = "수색자 디아토루스", ptBR = "Diathorus, o Inquisidor", ruRU = "Диатор Ищейка", zhCN = "搜寻者迪亚索鲁斯", zhTW = "『追尋者』迪亞索魯斯"}, {}, false, 348, 2},
+    {3031, 6, "Hellscream's Phantom", {deDE = "Höllschreis Phantom", esES = "Espectro de Grito Infernal", esMX = "Fantasma Grito Infernal", frFR = "Fantôme de Hurlenfer", koKR = "헬스크림의 악령", ptBR = "Fantasma de Grito Infernal", ruRU = "Фантом Адского Крика", zhCN = "地狱咆哮的幻灵", zhTW = "地獄吼的幻影"}, {}, false, 121966, 2},
+    {3080, 7, "Azgaloth", {koKR = "아즈갈로스", ruRU = "Азгалот", zhCN = "阿兹加洛斯", zhTW = "亞茲加洛斯"}, {}, false, 124018, 2},
   },
   rares = {
   },
@@ -470,167 +470,167 @@ B[2791] = {
 }
 B[2804] = {
   bosses = {
-    {3079, 1, "Prince Thunderaan", {deDE = "Prinz Donneraan", esES = "Príncipe Thunderaan", esMX = "Príncipe Thunderaan", frFR = "Prince Tonneraan", koKR = "왕자 썬더란", ptBR = "Príncipe Trovejardus", ruRU = "Принц Громораан", zhCN = "桑德兰王子", zhTW = "桑德蘭王子"}, {}, false, 0, 2},
+    {3079, 1, "Prince Thunderaan", {deDE = "Prinz Donneraan", esES = "Príncipe Thunderaan", esMX = "Príncipe Thunderaan", frFR = "Prince Tonneraan", koKR = "왕자 썬더란", ptBR = "Príncipe Trovejardus", ruRU = "Принц Громораан", zhCN = "桑德兰王子", zhTW = "桑德蘭王子"}, {}, false, 14992, 2},
   },
   rares = {
   },
 }
 B[2832] = {
   bosses = {
-    {3111, 1, "Emeriss", {koKR = "에메리스", ruRU = "Эмерисс", zhCN = "艾莫莉丝", zhTW = "艾莫莉絲"}, {}, false, 0, 2},
-    {3112, 2, "Lethon", {frFR = "Léthon", koKR = "레손", ruRU = "Летон", zhCN = "莱索恩", zhTW = "雷索"}, {}, false, 0, 2},
-    {3113, 3, "Taerar", {koKR = "타에라", ruRU = "Таэрар", zhCN = "泰拉尔", zhTW = "泰拉爾"}, {}, false, 0, 2},
-    {3114, 4, "Ysondre", {koKR = "이손드레", ptBR = "Ysondra", ruRU = "Исондра", zhCN = "伊森德雷", zhTW = "伊索德雷"}, {}, false, 0, 2},
+    {3111, 1, "Emeriss", {koKR = "에메리스", ruRU = "Эмерисс", zhCN = "艾莫莉丝", zhTW = "艾莫莉絲"}, {}, false, 15366, 2},
+    {3112, 2, "Lethon", {frFR = "Léthon", koKR = "레손", ruRU = "Летон", zhCN = "莱索恩", zhTW = "雷索"}, {}, false, 15365, 2},
+    {3113, 3, "Taerar", {koKR = "타에라", ruRU = "Таэрар", zhCN = "泰拉尔", zhTW = "泰拉爾"}, {}, false, 15363, 2},
+    {3114, 4, "Ysondre", {koKR = "이손드레", ptBR = "Ysondra", ruRU = "Исондра", zhCN = "伊森德雷", zhTW = "伊索德雷"}, {}, false, 15364, 2},
   },
   rares = {
   },
 }
 B[2856] = {
   bosses = {
-    {3185, 1, "Balnazzar", {koKR = "발나자르", ruRU = "Балназзар", zhCN = "巴纳扎尔", zhTW = "巴納札爾"}, {}, false, 0, 2},
-    {3187, 2, "Beatrix", {koKR = "베아트릭스", ruRU = "Беатриса", zhCN = "碧阿崔克丝", zhTW = "碧翠絲"}, {}, false, 0, 2},
+    {3185, 1, "Balnazzar", {koKR = "발나자르", ruRU = "Балназзар", zhCN = "巴纳扎尔", zhTW = "巴納札爾"}, {}, false, 10691, 2},
+    {3187, 2, "Beatrix", {koKR = "베아트릭스", ruRU = "Беатриса", zhCN = "碧阿崔克丝", zhTW = "碧翠絲"}, {}, false, 127686, 2},
     {3196, 3, "Beastmaster", {deDE = "Bestienmeister", esES = "Maestro de bestias", esMX = "Maestro de bestias", frFR = "Belluaire", koKR = "야수조련사", ptBR = "Senhor das Feras", ruRU = "Повелитель зверей", zhCN = "兽王", zhTW = "野獸大師"}, {}, false, 0, 2},
-    {3186, 4, "Solistrasza", {koKR = "솔리스트라자", ruRU = "Солистраза", zhCN = "瑟莉斯塔萨", zhTW = "索利史卓莎"}, {}, false, 0, 2},
-    {3197, 5, "Mason", {esMX = "Mampostero", frFR = "Maçon", koKR = "석공", ptBR = "Alvano", ruRU = "Мейсон", zhCN = "梅森", zhTW = "梅森"}, {}, false, 0, 2},
+    {3186, 4, "Solistrasza", {koKR = "솔리스트라자", ruRU = "Солистраза", zhCN = "瑟莉斯塔萨", zhTW = "索利史卓莎"}, {}, false, 126697, 2},
+    {3197, 5, "Mason", {esMX = "Mampostero", frFR = "Maçon", koKR = "석공", ptBR = "Alvano", ruRU = "Мейсон", zhCN = "梅森", zhTW = "梅森"}, {}, false, 127818, 2},
     {3188, 6, "Reborn Council", {deDE = "Wiedergeborener Rat", esES = "Consejo renacido", esMX = "Consejo renacido", frFR = "Le conseil ressuscité", koKR = "부활의 의회", ptBR = "Conselho Renascido", ruRU = "Возрожденный совет", zhCN = "复生议会", zhTW = "重生議會"}, {}, false, 0, 2},
     {3190, 7, "Lillian Voss", {deDE = "Lilian Voss", esES = "Lilian Voss", frFR = "Lilian Voss", koKR = "릴리안 보스", ptBR = "Lilian Voss", ruRU = "Лилиан Восс", zhCN = "莉莉安·沃斯", zhTW = "莉莉安‧佛斯"}, {}, false, 0, 2},
-    {3189, 8, "Caldoran", {koKR = "칼도란", ruRU = "Калдоран", zhCN = "凯尔多兰", zhTW = "凱爾多蘭"}, {}, false, 0, 2},
+    {3189, 8, "Caldoran", {koKR = "칼도란", ruRU = "Калдоран", zhCN = "凯尔多兰", zhTW = "凱爾多蘭"}, {}, false, 126218, 2},
   },
   rares = {
   },
 }
 B[2875] = {
   bosses = {
-    {3141, 1, "Harbinger of Sin", {deDE = "Herold der Sünde", esES = "Presagista del pecado", esMX = "Presagista del pecado", frFR = "Messager de péché", koKR = "죄악의 전령", ptBR = "Emissário do Pecado", ruRU = "Вестник Греха", zhCN = "罪业先驱", zhTW = "罪惡使者"}, {}, false, 0, 2},
-    {3146, 2, "Creeping Malison", {deDE = "Schleichender Fluch", esES = "Maldición insidiosa", esMX = "Maleficio acechante", frFR = "Maldicio perfide", koKR = "엄습하는 저주", ptBR = "Praga Sorrateira", ruRU = "Ползучая пагуба", zhCN = "蠕行诅咒", zhTW = "蔓延詛咒"}, {}, false, 0, 2},
+    {3141, 1, "Harbinger of Sin", {deDE = "Herold der Sünde", esES = "Presagista del pecado", esMX = "Presagista del pecado", frFR = "Messager de péché", koKR = "죄악의 전령", ptBR = "Emissário do Pecado", ruRU = "Вестник Греха", zhCN = "罪业先驱", zhTW = "罪惡使者"}, {}, false, 126313, 2},
+    {3146, 2, "Creeping Malison", {deDE = "Schleichender Fluch", esES = "Maldición insidiosa", esMX = "Maleficio acechante", frFR = "Maldicio perfide", koKR = "엄습하는 저주", ptBR = "Praga Sorrateira", ruRU = "Ползучая пагуба", zhCN = "蠕行诅咒", zhTW = "蔓延詛咒"}, {}, false, 126401, 2},
     {3144, 3, "Three Little Wolves", {deDE = "Drei kleine Wölfe", esES = "Los tres lobitos", esMX = "Los tres lobitos", frFR = "Les trois petits loups", koKR = "세 꼬마 늑대", ptBR = "Os Três Lobinhos", ruRU = "Три волчонка", zhCN = "三只小狼", zhTW = "三隻小狼"}, {}, false, 0, 2},
-    {3145, 4, "Dark Rider", {deDE = "Dunkler Reiter", esES = "Jinete oscuro", esMX = "Jinete oscuro", frFR = "Cavalier noir", koKR = "암흑 기수", ptBR = "Cavalgante Negro", ruRU = "Темный всадник", zhCN = "黑暗骑士", zhTW = "黑騎兵"}, {}, false, 0, 2},
-    {3143, 5, "Kharon", {koKR = "카론", ruRU = "Харон", zhCN = "卡戎", zhTW = "卡隆"}, {}, false, 0, 2},
-    {3152, 6, "Unk'omon", {deDE = "Un'G'wöhnlich", esES = "Pok'o Kmun", frFR = "Peuk’ommun", koKR = "운코몬", ptBR = "Ink'omum", ruRU = "Унк'омон", zhCN = "昂克欧蒙", zhTW = "安克蒙"}, {}, false, 0, 2},
+    {3145, 4, "Dark Rider", {deDE = "Dunkler Reiter", esES = "Jinete oscuro", esMX = "Jinete oscuro", frFR = "Cavalier noir", koKR = "암흑 기수", ptBR = "Cavalgante Negro", ruRU = "Темный всадник", zhCN = "黑暗骑士", zhTW = "黑騎兵"}, {}, false, 126912, 2},
+    {3143, 5, "Kharon", {koKR = "카론", ruRU = "Харон", zhCN = "卡戎", zhTW = "卡隆"}, {}, false, 126124, 2},
+    {3152, 6, "Unk'omon", {deDE = "Un'G'wöhnlich", esES = "Pok'o Kmun", frFR = "Peuk’ommun", koKR = "운코몬", ptBR = "Ink'omum", ruRU = "Унк'омон", zhCN = "昂克欧蒙", zhTW = "安克蒙"}, {}, false, 126627, 2},
     {3168, 7, "Hans and Greta", {deDE = "Hans und Greta", esES = "Hans y Greta", esMX = "Hans y Greta", frFR = "Hans et Greta", koKR = "한스와 그레타", ptBR = "Jão e Marieta", ruRU = "Ганс и Грета", zhCN = "汉斯和格雷塔", zhTW = "漢斯與格雷塔"}, {}, false, 0, 2},
     {3169, 8, "The Ugly Goblin", {deDE = "Das hässliche Goblein", esES = "El goblin feo", esMX = "El goblincito feo", frFR = "Le vilain petit Gobelin", koKR = "못생긴 고블린", ptBR = "O Goblin Feio", ruRU = "Гадкий гоблин", zhCN = "丑陋的地精", zhTW = "醜布林"}, {}, false, 0, 2},
-    {3170, 9, "Kaigy Maryla", {koKR = "카이기 메릴라", ruRU = "Кайги Марила", zhCN = "凯基·玛丽拉", zhTW = "凱基‧馬里拉"}, {}, false, 0, 2},
-    {3171, 10, "Sairuh Maryla", {koKR = "사이루 메릴라", ruRU = "Сайру Марила", zhCN = "萨鲁·玛丽拉", zhTW = "莎露‧馬里拉"}, {}, false, 0, 2},
-    {3172, 11, "Barian Maryla", {koKR = "바리안 메릴라", ruRU = "Бариан Марила", zhCN = "巴利安·玛丽拉", zhTW = "巴里安‧馬里拉"}, {}, false, 0, 2},
+    {3170, 9, "Kaigy Maryla", {koKR = "카이기 메릴라", ruRU = "Кайги Марила", zhCN = "凯基·玛丽拉", zhTW = "凱基‧馬里拉"}, {}, false, 11152, 2},
+    {3171, 10, "Sairuh Maryla", {koKR = "사이루 메릴라", ruRU = "Сайру Марила", zhCN = "萨鲁·玛丽拉", zhTW = "莎露‧馬里拉"}, {}, false, 126430, 2},
+    {3172, 11, "Barian Maryla", {koKR = "바리안 메릴라", ruRU = "Бариан Марила", zhCN = "巴利安·玛丽拉", zhTW = "巴里安‧馬里拉"}, {}, false, 126561, 2},
   },
   rares = {
   },
 }
 B[2921] = {
   bosses = {
-    {3296, 1, "Spirit of Mograine", {deDE = "Geist von Mograine", esES = "Espíritu de Mograine", esMX = "Espíritu de Mograine", frFR = "Esprit de Mograine", koKR = "모그레인의 영혼", ptBR = "Espírito de Mograine", ruRU = "Дух Могрейна", zhCN = "莫格莱尼之魂", zhTW = "莫格萊尼之魂"}, {}, false, 0, 2},
+    {3296, 1, "Spirit of Mograine", {deDE = "Geist von Mograine", esES = "Espíritu de Mograine", esMX = "Espíritu de Mograine", frFR = "Esprit de Mograine", koKR = "모그레인의 영혼", ptBR = "Espírito de Mograine", ruRU = "Дух Могрейна", zhCN = "莫格莱尼之魂", zhTW = "莫格萊尼之魂"}, {}, false, 16326, 2},
   },
   rares = {
   },
 }
 B[2959] = {
   bosses = {
-    {3298, 1, "Arcane Anomaly", {deDE = "Arkananomalie", esES = "Anomalía Arcana", esMX = "Anomalía Arcana", frFR = "Anomalie arcanique", koKR = "비전 변형물", ptBR = "Anomalia Arcana", ruRU = "Волшебная аномалия", zhCN = "奥术畸体", zhTW = "秘法異象"}, {}, false, 0, 2},
-    {3299, 2, "Fel Ancient", {deDE = "Teufelsurtum", esES = "Anciano vil", esMX = "Anciano vil", frFR = "Ancien gangrené", koKR = "지옥의 고대정령", ptBR = "Anciente Vil", ruRU = "Древень Скверны", zhCN = "邪能古树", zhTW = "魔化古樹"}, {}, false, 0, 2},
-    {3300, 3, "Mana Devourer", {deDE = "Manaschlinger", esES = "Devorador de maná", esMX = "Devorador de maná", frFR = "Dévoreur de mana", koKR = "마나 포식자", ptBR = "Devorador de Mana", ruRU = "Пожиратель маны", zhCN = "法力吞噬者", zhTW = "法力吞噬者"}, {}, false, 0, 2},
-    {3301, 4, "Mana Elemental", {deDE = "Manaelementar", esES = "Elemental de maná", esMX = "Elemental de maná", frFR = "Élémentaire de mana", koKR = "마나 정령", ptBR = "Elemental de Mana", ruRU = "Элементаль маны", zhCN = "法力元素", zhTW = "法力元素"}, {}, false, 0, 2},
-    {3302, 5, "Unstable Sentinel", {deDE = "Instabile Schildwache", esES = "Centinela inestable", esMX = "Centinela inestable", frFR = "Sentinelle instable", koKR = "불안정한 파수꾼", ptBR = "Sentinela Oscilante", ruRU = "Нестабильный часовой", zhCN = "不稳定的哨兵", zhTW = "不穩定的哨兵"}, {}, false, 0, 2},
-    {3310, 6, "Lyn the Ignored", {deDE = "Lyn der Ignorierte", esES = "Lyn el Ignorado", esMX = "Lyn, el Ignorado", frFR = "Lyn l’Ignoré", koKR = "외면받는 린", ptBR = "Lyn, o Ignorado", ruRU = "Лин Забытый", zhCN = "被无视的琳恩", zhTW = "『忽視者』林恩"}, {}, false, 0, 2},
-    {3311, 7, "Atrexis the Grave Knight", {deDE = "Atrexis der Grabritter", esES = "Atrexis el Caballero de la Tumba", esMX = "Atrexis, el Caballero de la tumba", frFR = "Atrexis le Chevalier de la tombe", koKR = "무덤 기사 아트렉시스", ptBR = "Atrexis, o Cavaleiro da Sepultura", ruRU = "Атрексий Могильный Рыцарь", zhCN = "墓穴骑士阿特雷克斯", zhTW = "『墓地騎士』亞崔希斯"}, {}, false, 0, 2},
-    {3312, 8, "Mana Wraith", {deDE = "Managespenst", esES = "Ánima de maná", esMX = "Ánima de maná", frFR = "Âme en peine de mana", koKR = "마나 망령", ptBR = "Aparição de Mana", ruRU = "Призрак магии", zhCN = "法力怨魂", zhTW = "法力怨靈"}, {}, false, 0, 2},
-    {3303, 9, "Shade of the Archmage", {deDE = "Schemen des Erzmagiers", esES = "Sombra del archimago", esMX = "Sombra del archimago", frFR = "Ombre de l’archimage", koKR = "대마법사의 망령", ptBR = "Vulto do Arquimago", ruRU = "Тень верховного мага", zhCN = "大法师之影", zhTW = "大法師之影"}, {}, false, 0, 2},
+    {3298, 1, "Arcane Anomaly", {deDE = "Arkananomalie", esES = "Anomalía Arcana", esMX = "Anomalía Arcana", frFR = "Anomalie arcanique", koKR = "비전 변형물", ptBR = "Anomalia Arcana", ruRU = "Волшебная аномалия", zhCN = "奥术畸体", zhTW = "秘法異象"}, {{-223.8,-104.8,106}}, false, 129891, 0},
+    {3299, 2, "Fel Ancient", {deDE = "Teufelsurtum", esES = "Anciano vil", esMX = "Anciano vil", frFR = "Ancien gangrené", koKR = "지옥의 고대정령", ptBR = "Anciente Vil", ruRU = "Древень Скверны", zhCN = "邪能古树", zhTW = "魔化古樹"}, {{-320.1,-203.8,86}}, false, 129894, 0},
+    {3300, 3, "Mana Devourer", {deDE = "Manaschlinger", esES = "Devorador de maná", esMX = "Devorador de maná", frFR = "Dévoreur de mana", koKR = "마나 포식자", ptBR = "Devorador de Mana", ruRU = "Пожиратель маны", zhCN = "法力吞噬者", zhTW = "法力吞噬者"}, {{-339.4,-139.4,98}}, false, 129895, 0},
+    {3301, 4, "Mana Elemental", {deDE = "Manaelementar", esES = "Elemental de maná", esMX = "Elemental de maná", frFR = "Élémentaire de mana", koKR = "마나 정령", ptBR = "Elemental de Mana", ruRU = "Элементаль маны", zhCN = "法力元素", zhTW = "法力元素"}, {{-195,-303.8,93}}, false, 14253, 0},
+    {3302, 5, "Unstable Sentinel", {deDE = "Instabile Schildwache", esES = "Centinela inestable", esMX = "Centinela inestable", frFR = "Sentinelle instable", koKR = "불안정한 파수꾼", ptBR = "Sentinela Oscilante", ruRU = "Нестабильный часовой", zhCN = "不稳定的哨兵", zhTW = "不穩定的哨兵"}, {{-247.9,-326.3,89}}, false, 129954, 0},
+    {3310, 6, "Lyn the Ignored", {deDE = "Lyn der Ignorierte", esES = "Lyn el Ignorado", esMX = "Lyn, el Ignorado", frFR = "Lyn l’Ignoré", koKR = "외면받는 린", ptBR = "Lyn, o Ignorado", ruRU = "Лин Забытый", zhCN = "被无视的琳恩", zhTW = "『忽視者』林恩"}, {{-171.5,-221.9,59}}, false, 130235, 0},
+    {3311, 7, "Atrexis the Grave Knight", {deDE = "Atrexis der Grabritter", esES = "Atrexis el Caballero de la Tumba", esMX = "Atrexis, el Caballero de la tumba", frFR = "Atrexis le Chevalier de la tombe", koKR = "무덤 기사 아트렉시스", ptBR = "Atrexis, o Cavaleiro da Sepultura", ruRU = "Атрексий Могильный Рыцарь", zhCN = "墓穴骑士阿特雷克斯", zhTW = "『墓地騎士』亞崔希斯"}, {{-336.9,-236,60.5}}, false, 145787, 0},
+    {3312, 8, "Mana Wraith", {deDE = "Managespenst", esES = "Ánima de maná", esMX = "Ánima de maná", frFR = "Âme en peine de mana", koKR = "마나 망령", ptBR = "Aparição de Mana", ruRU = "Призрак магии", zhCN = "法力怨魂", zhTW = "法力怨靈"}, {}, false, 130220, 2},
+    {3303, 9, "Shade of the Archmage", {deDE = "Schemen des Erzmagiers", esES = "Sombra del archimago", esMX = "Sombra del archimago", frFR = "Ombre de l’archimage", koKR = "대마법사의 망령", ptBR = "Vulto do Arquimago", ruRU = "Тень верховного мага", zhCN = "大法师之影", zhTW = "大法師之影"}, {{-351.2,-450.1,160}}, false, 130061, 0},
   },
   rares = {
   },
 }
 B[2970] = {
   bosses = {
-    {3474, 1, "Zul'Alai", {frFR = "Zul’Alai", koKR = "줄알라이", ruRU = "Зул'алай", zhCN = "祖拉莱", zhTW = "祖爾阿萊"}, {}, false, 0, 2},
-    {3475, 2, "Var'Taka", {frFR = "Var’Taka", koKR = "바르타카", ruRU = "Вар'така", zhCN = "瓦尔塔卡", zhTW = "伐塔卡"}, {}, false, 0, 2},
-    {3476, 3, "Captain Dreadrise", {esES = "Capitán Alzapavor", esMX = "Capitán Alzapavor", frFR = "Capitaine Lèveffroi", koKR = "대장 드레드라이즈", ptBR = "Capitão Pavoral", ruRU = "Капитан Морожад", zhCN = "德雷德莱斯船长", zhTW = "懼湧船長"}, {}, false, 0, 2},
-    {3478, 4, "Deathless Guardians", {deDE = "Unsterbliche Wächter", esES = "Guardianes inextinguibles", esMX = "Guardianes inextinguibles", frFR = "Gardiens impérissables", koKR = "죽지 않는 수호자", ptBR = "Guardiões Imorredouros", ruRU = "Неумирающие стражи", zhCN = "不死守护者", zhTW = "不滅的守護者"}, {}, false, 0, 2},
-    {3511, 5, "Primeval Elemental", {deDE = "Urtümlicher Elementar", esES = "Elemental primigenio", esMX = "Elemental primitivo", frFR = "Élémentaire primitif", koKR = "태고의 정령", ptBR = "Elemental Primevo", ruRU = "Первородный элементаль", zhCN = "原始元素", zhTW = "原初元素"}, {}, false, 0, 2},
-    {3479, 6, "Min'loth the Serpent", {deDE = "Min'loth die Schlange", esES = "Min'loth la Serpiente", esMX = "Min'loth, la Serpiente", frFR = "Min’loth le Serpent", koKR = "독사 민로스", ptBR = "Min'loth, a Serpente", ruRU = "Мин'лот-Змей", zhCN = "毒蛇明洛斯", zhTW = "聖蛇米洛斯"}, {}, false, 0, 2},
+    {3474, 1, "Zul'Alai", {frFR = "Zul’Alai", koKR = "줄알라이", ruRU = "Зул'алай", zhCN = "祖拉莱", zhTW = "祖爾阿萊"}, {{-2473.9,13313.7,-3.5}}, false, 144475, 0},
+    {3475, 2, "Var'Taka", {frFR = "Var’Taka", koKR = "바르타카", ruRU = "Вар'така", zhCN = "瓦尔塔卡", zhTW = "伐塔卡"}, {{-2786.7,13528.4,-14}}, false, 144487, 0},
+    {3476, 3, "Captain Dreadrise", {esES = "Capitán Alzapavor", esMX = "Capitán Alzapavor", frFR = "Capitaine Lèveffroi", koKR = "대장 드레드라이즈", ptBR = "Capitão Pavoral", ruRU = "Капитан Морожад", zhCN = "德雷德莱斯船长", zhTW = "懼湧船長"}, {{-2692.1,13104.9,-29}}, false, 142144, 0},
+    {3478, 4, "Deathless Guardians", {deDE = "Unsterbliche Wächter", esES = "Guardianes inextinguibles", esMX = "Guardianes inextinguibles", frFR = "Gardiens impérissables", koKR = "죽지 않는 수호자", ptBR = "Guardiões Imorredouros", ruRU = "Неумирающие стражи", zhCN = "不死守护者", zhTW = "不滅的守護者"}, {{-3060.4,13324.2,-19}}, false, 0, 0},
+    {3511, 5, "Primeval Elemental", {deDE = "Urtümlicher Elementar", esES = "Elemental primigenio", esMX = "Elemental primitivo", frFR = "Élémentaire primitif", koKR = "태고의 정령", ptBR = "Elemental Primevo", ruRU = "Первородный элементаль", zhCN = "原始元素", zhTW = "原初元素"}, {{-2615.7,13494.1,-58}}, false, 143898, 0},
+    {3479, 6, "Min'loth the Serpent", {deDE = "Min'loth die Schlange", esES = "Min'loth la Serpiente", esMX = "Min'loth, la Serpiente", frFR = "Min’loth le Serpent", koKR = "독사 민로스", ptBR = "Min'loth, a Serpente", ruRU = "Мин'лот-Змей", zhCN = "毒蛇明洛斯", zhTW = "聖蛇米洛斯"}, {{-3316.1,13323.2,-5}}, false, 142322, 0},
   },
   rares = {
   },
 }
 B[2974] = {
   bosses = {
-    {3315, 1, "Withermaw", {deDE = "Welkschlund", esES = "Faucemarchita", esMX = "Faucemarchita", frFR = "Flétrigueule", koKR = "마른아귀", ptBR = "Putrigórjeo", ruRU = "Сухозев", zhCN = "枯颌", zhTW = "枯萎之喉"}, {}, false, 0, 2},
-    {3316, 2, "Impaan the Imprisoner", {deDE = "Impaan der Kerkermeister", esES = "Diapaan el Diabólico", esMX = "Diablaan, el Carcelero diabólico", frFR = "Diablaan l’Enfermeur", koKR = "간수 임판", ptBR = "Diabraan, o Diabrisionador", ruRU = "Бесаан Бесноватый", zhCN = "狱牢头鬼", zhTW = "『小鬼禁錮者』鬼潘"}, {}, false, 0, 2},
-    {3327, 3, "Elder Shaman Bloodmane", {deDE = "Schamanenältester Bloodmane", esES = "Chamán anciano Melenasangre", esMX = "Anciano chamán Sangremelena", frFR = "Ancien chaman crin-de-sang", koKR = "장로 주술사 핏빛갈기", ptBR = "Xamã Ancião Jubassangue", ruRU = "Старейшина-шаман Кровогрив", zhCN = "长者萨满血鬃", zhTW = "薩滿長老血鬃"}, {}, false, 0, 2},
-    {3322, 4, "Bonesnout the Unbroken", {deDE = "Knochenschnauze der Ungebrochene", esES = "Morrohueso el Inquebrantable", esMX = "Hocicóseo, el Irrompible", frFR = "Muflos l’Indompté", koKR = "꺾이지 않는 해골주둥이", ptBR = "Focinhosso, o Inquebrável", ruRU = "Костерыл Несломленный", zhCN = "不屈的白骨之吻", zhTW = "『不屈者』骨鼻"}, {}, false, 0, 2},
-    {3334, 5, "Varrox Bleakhoof", {esES = "Varrox Pezuña Lúgubre", esMX = "Varrox Pezuñaumbría", frFR = "Varrox Mornesabot", koKR = "바록스 블릭후프", ptBR = "Varrox Execrasco", ruRU = "Варрокс Мутное Копыто", zhCN = "瓦罗克斯·暗蹄", zhTW = "瓦洛仕‧荒蹄"}, {}, false, 0, 2},
-    {3323, 6, "Blackmaw Behemoth", {deDE = "Behemoth des Schwarzschlunds", esES = "Behemoth Faucenegra", esMX = "Behemoth Faucenegra", frFR = "Béhémoth noiregueule", koKR = "검은아귀 거수", ptBR = "Beemote Bocanera", ruRU = "Исполин из клана Черночревов", zhCN = "黑喉巨兽", zhTW = "黑喉巨獸"}, {}, false, 0, 2},
-    {3336, 7, "Unbound Spirit", {deDE = "Ungebundener Geist", esES = "Espíritu desvinculado", esMX = "Espíritu desligado", frFR = "Esprit délié", koKR = "속박 풀린 영혼", ptBR = "Espírito Desatado", ruRU = "Свободный дух", zhCN = "不羁之魂", zhTW = "無縛之靈"}, {}, false, 0, 2},
+    {3315, 1, "Withermaw", {deDE = "Welkschlund", esES = "Faucemarchita", esMX = "Faucemarchita", frFR = "Flétrigueule", koKR = "마른아귀", ptBR = "Putrigórjeo", ruRU = "Сухозев", zhCN = "枯颌", zhTW = "枯萎之喉"}, {{-3479,-3705.5,299}}, false, 140708, 0},
+    {3316, 2, "Impaan the Imprisoner", {deDE = "Impaan der Kerkermeister", esES = "Diapaan el Diabólico", esMX = "Diablaan, el Carcelero diabólico", frFR = "Diablaan l’Enfermeur", koKR = "간수 임판", ptBR = "Diabraan, o Diabrisionador", ruRU = "Бесаан Бесноватый", zhCN = "狱牢头鬼", zhTW = "『小鬼禁錮者』鬼潘"}, {{-3600,-3395.5,358}}, false, 130432, 0},
+    {3327, 3, "Elder Shaman Bloodmane", {deDE = "Schamanenältester Bloodmane", esES = "Chamán anciano Melenasangre", esMX = "Anciano chamán Sangremelena", frFR = "Ancien chaman crin-de-sang", koKR = "장로 주술사 핏빛갈기", ptBR = "Xamã Ancião Jubassangue", ruRU = "Старейшина-шаман Кровогрив", zhCN = "长者萨满血鬃", zhTW = "薩滿長老血鬃"}, {{-2890.6,-3663.7,172}}, false, 130440, 0},
+    {3322, 4, "Bonesnout the Unbroken", {deDE = "Knochenschnauze der Ungebrochene", esES = "Morrohueso el Inquebrantable", esMX = "Hocicóseo, el Irrompible", frFR = "Muflos l’Indompté", koKR = "꺾이지 않는 해골주둥이", ptBR = "Focinhosso, o Inquebrável", ruRU = "Костерыл Несломленный", zhCN = "不屈的白骨之吻", zhTW = "『不屈者』骨鼻"}, {{-3333.8,-3380.3,249}}, false, 130427, 0},
+    {3334, 5, "Varrox Bleakhoof", {esES = "Varrox Pezuña Lúgubre", esMX = "Varrox Pezuñaumbría", frFR = "Varrox Mornesabot", koKR = "바록스 블릭후프", ptBR = "Varrox Execrasco", ruRU = "Варрокс Мутное Копыто", zhCN = "瓦罗克斯·暗蹄", zhTW = "瓦洛仕‧荒蹄"}, {{-2981.6,-3465.5,-57}}, false, 130447, 0},
+    {3323, 6, "Blackmaw Behemoth", {deDE = "Behemoth des Schwarzschlunds", esES = "Behemoth Faucenegra", esMX = "Behemoth Faucenegra", frFR = "Béhémoth noiregueule", koKR = "검은아귀 거수", ptBR = "Beemote Bocanera", ruRU = "Исполин из клана Черночревов", zhCN = "黑喉巨兽", zhTW = "黑喉巨獸"}, {{-2966.2,-3495.9,141.5}}, false, 130436, 0},
+    {3336, 7, "Unbound Spirit", {deDE = "Ungebundener Geist", esES = "Espíritu desvinculado", esMX = "Espíritu desligado", frFR = "Esprit délié", koKR = "속박 풀린 영혼", ptBR = "Espírito Desatado", ruRU = "Свободный дух", zhCN = "不羁之魂", zhTW = "無縛之靈"}, {{-2944,-3294.2,216.5}}, false, 131644, 0},
   },
   rares = {
   },
 }
 B[2994] = {
   bosses = {
-    {3403, 1, "Overseer Wrex", {deDE = "Aufseher Wrex", esES = "Sobrestante Wrex", esMX = "Sobrestante Wrex", frFR = "Surveillant Wrex", koKR = "감독관 렉스", ptBR = "Feitor Wrex", ruRU = "Надзиратель Рекс", zhCN = "狱监雷克斯", zhTW = "監督者瑞克斯"}, {}, false, 0, 2},
-    {3410, 2, "Tidemistress Ca'zass", {deDE = "Gezeitenherrin Ca'zass", esES = "Maestra de las mareas Ca'zass", esMX = "Ama de las mareas Ca'zass", frFR = "Maîtresse des marées Ca’zass", koKR = "해일여제 카자스", ptBR = "Senhora das Marés Ca'zass", ruRU = "Повелительница приливов Ка'засс", zhCN = "海潮主母卡扎斯", zhTW = "卡薩絲小姐"}, {}, false, 0, 2},
-    {3418, 3, "Katerina the Cleaner", {deDE = "Katerina die Aufräumerin", esES = "Katerina la Limpiadora", esMX = "Katerina, la Limpiadora", frFR = "Katerina la Nettoyeuse", koKR = "청소부 카테리나", ptBR = "Katerina, a Faxineira", ruRU = "Катерина Чистильщица", zhCN = "清道夫卡特琳娜", zhTW = "『清潔者』卡特莉娜"}, {}, false, 0, 2},
-    {3415, 4, "The Questioner", {deDE = "Der Verhörer", esES = "El Interrogador", esMX = "El interrogador", frFR = "L’Interrogateur", koKR = "심문관", ptBR = "O Questionador", ruRU = "Дознаватель", zhCN = "质问者", zhTW = "審問者"}, {}, false, 0, 2},
-    {3409, 5, "Blazeroar", {esES = "Rugellama", esMX = "Rugellamas", frFR = "Rugiflamme", koKR = "불길포효", ptBR = "Rugequeima", ruRU = "Пламеяра", zhCN = "烈焰咆哮者", zhTW = "燃吼"}, {}, false, 0, 2},
+    {3403, 1, "Overseer Wrex", {deDE = "Aufseher Wrex", esES = "Sobrestante Wrex", esMX = "Sobrestante Wrex", frFR = "Surveillant Wrex", koKR = "감독관 렉스", ptBR = "Feitor Wrex", ruRU = "Надзиратель Рекс", zhCN = "狱监雷克斯", zhTW = "監督者瑞克斯"}, {{-2865.6,8883.9,15}}, false, 7914, 0},
+    {3410, 2, "Tidemistress Ca'zass", {deDE = "Gezeitenherrin Ca'zass", esES = "Maestra de las mareas Ca'zass", esMX = "Ama de las mareas Ca'zass", frFR = "Maîtresse des marées Ca’zass", koKR = "해일여제 카자스", ptBR = "Senhora das Marés Ca'zass", ruRU = "Повелительница приливов Ка'засс", zhCN = "海潮主母卡扎斯", zhTW = "卡薩絲小姐"}, {{-2935.6,8797.4,20}}, false, 4973, 0},
+    {3418, 3, "Katerina the Cleaner", {deDE = "Katerina die Aufräumerin", esES = "Katerina la Limpiadora", esMX = "Katerina, la Limpiadora", frFR = "Katerina la Nettoyeuse", koKR = "청소부 카테리나", ptBR = "Katerina, a Faxineira", ruRU = "Катерина Чистильщица", zhCN = "清道夫卡特琳娜", zhTW = "『清潔者』卡特莉娜"}, {{-2939.5,8807,8}}, false, 2317, 0},
+    {3415, 4, "The Questioner", {deDE = "Der Verhörer", esES = "El Interrogador", esMX = "El interrogador", frFR = "L’Interrogateur", koKR = "심문관", ptBR = "O Questionador", ruRU = "Дознаватель", zhCN = "质问者", zhTW = "審問者"}, {{-2882.8,8762,15}}, false, 140092, 0},
+    {3409, 5, "Blazeroar", {esES = "Rugellama", esMX = "Rugellamas", frFR = "Rugiflamme", koKR = "불길포효", ptBR = "Rugequeima", ruRU = "Пламеяра", zhCN = "烈焰咆哮者", zhTW = "燃吼"}, {{-2966.3,8863,8}}, false, 0, 0},
   },
   rares = {
   },
 }
 B[2998] = {
   bosses = {
-    {3480, 1, "Saltspine", {deDE = "Salzrücken", esES = "Espinasal", esMX = "Salespina", frFR = "Seléchine", koKR = "소금가시", ptBR = "Salespino", ruRU = "Солеспин", zhCN = "盐脊", zhTW = "鹽脊"}, {}, false, 0, 2},
-    {3481, 2, "Shadetooth", {deDE = "Schemenzahn", esES = "Sombradiente", esMX = "Dentumbra", frFR = "Dent-Sombre", koKR = "그늘이빨", ptBR = "Caninumbra", ruRU = "Тенезуб", zhCN = "暗齿", zhTW = "蔭牙"}, {}, false, 0, 2},
-    {3644, 3, "Highland Horror", {deDE = "Hochlandschrecken", esES = "Horror de las Tierras Altas", esMX = "Horror de las Tierras Altas", frFR = "Horreur des hautes-terres", koKR = "고원 공포", ptBR = "Horror do Planalto", ruRU = "Ужас нагорья", zhCN = "高地恐魔", zhTW = "高地之懼"}, {}, false, 0, 2},
-    {3482, 4, "Relic Guardian", {deDE = "Reliktwächter", esES = "Guardián de reliquias", esMX = "Guardián de reliquias", frFR = "Gardien des reliques", koKR = "유물 수호자", ptBR = "Guardião da Relíquia", ruRU = "Страж реликвий", zhCN = "遗迹守卫者", zhTW = "聖物守護者"}, {}, false, 0, 2},
+    {3480, 1, "Saltspine", {deDE = "Salzrücken", esES = "Espinasal", esMX = "Salespina", frFR = "Seléchine", koKR = "소금가시", ptBR = "Salespino", ruRU = "Солеспин", zhCN = "盐脊", zhTW = "鹽脊"}, {{2083.3,3817.4,145}}, false, 144209, 0},
+    {3481, 2, "Shadetooth", {deDE = "Schemenzahn", esES = "Sombradiente", esMX = "Dentumbra", frFR = "Dent-Sombre", koKR = "그늘이빨", ptBR = "Caninumbra", ruRU = "Тенезуб", zhCN = "暗齿", zhTW = "蔭牙"}, {{1969.3,3873.4,144}}, false, 144210, 0},
+    {3644, 3, "Highland Horror", {deDE = "Hochlandschrecken", esES = "Horror de las Tierras Altas", esMX = "Horror de las Tierras Altas", frFR = "Horreur des hautes-terres", koKR = "고원 공포", ptBR = "Horror do Planalto", ruRU = "Ужас нагорья", zhCN = "高地恐魔", zhTW = "高地之懼"}, {}, false, 9010, 2},
+    {3482, 4, "Relic Guardian", {deDE = "Reliktwächter", esES = "Guardián de reliquias", esMX = "Guardián de reliquias", frFR = "Gardien des reliques", koKR = "유물 수호자", ptBR = "Guardião da Relíquia", ruRU = "Страж реликвий", zhCN = "遗迹守卫者", zhTW = "聖物守護者"}, {{1902.8,4030.7,166}}, false, 144224, 0},
   },
   rares = {
   },
 }
 B[2999] = {
   bosses = {
-    {3353, 1, "Witherfang", {deDE = "Welkzahn", esES = "Colmimarchito", esMX = "Marchitacolmillos", frFR = "Croc-Flétri", koKR = "쇠퇴송곳니", ptBR = "Sugapresa", ruRU = "Сухожвал", zhCN = "枯牙", zhTW = "枯萎之牙"}, {}, false, 0, 2},
-    {3357, 2, "The Abandoned", {deDE = "Der Verlassene", esES = "El Abandonado", esMX = "El Abandonado", frFR = "L’Abandonné", koKR = "버려진 자", ptBR = "O Abandonado", ruRU = "Покинутый", zhCN = "被遗弃者", zhTW = "被棄者"}, {}, false, 0, 2},
-    {3355, 3, "The Butcher", {deDE = "Der Schlächter", esES = "El Carnicero", esMX = "El Carnicero", frFR = "Le Boucher", koKR = "도살자", ptBR = "O Carniceiro", ruRU = "Мясник", zhCN = "屠夫", zhTW = "屠夫"}, {}, false, 0, 2},
-    {3408, 4, "Lordaeron Captain", {deDE = "Hauptmann von Lordaeron", esES = "Capitán de Lordaeron", esMX = "Capitán de Lordaeron", frFR = "Capitaine de Lordaeron", koKR = "로데론 부대장", ptBR = "Capitão de Lordaeron", ruRU = "Лордеронский капитан", zhCN = "洛丹伦上尉", zhTW = "羅德隆隊長"}, {}, false, 0, 2},
-    {3411, 5, "Viktor the Vile", {deDE = "Viktor der Üble", esES = "Viktor el Abyecto", esMX = "Viktor, el Vil", frFR = "Viktor le Vil", koKR = "비열한 빅토르", ptBR = "Viktor, o Vil", ruRU = "Виктор Вероломный", zhCN = "邪恶的维克多", zhTW = "邪惡的維多"}, {}, false, 0, 2},
-    {3412, 6, "Bjork", {koKR = "비요크", ruRU = "Бьорк", zhCN = "比约克", zhTW = "布喬克"}, {}, false, 0, 2},
-    {3354, 7, "Rath'mael", {frFR = "Rath’mael", koKR = "라스마엘", ruRU = "Рат'маэль", zhCN = "拉斯玛尔", zhTW = "拉斯梅爾"}, {}, false, 0, 2},
+    {3353, 1, "Witherfang", {deDE = "Welkzahn", esES = "Colmimarchito", esMX = "Marchitacolmillos", frFR = "Croc-Flétri", koKR = "쇠퇴송곳니", ptBR = "Sugapresa", ruRU = "Сухожвал", zhCN = "枯牙", zhTW = "枯萎之牙"}, {{-51,-1672.8,61}}, false, 144189, 0},
+    {3357, 2, "The Abandoned", {deDE = "Der Verlassene", esES = "El Abandonado", esMX = "El Abandonado", frFR = "L’Abandonné", koKR = "버려진 자", ptBR = "O Abandonado", ruRU = "Покинутый", zhCN = "被遗弃者", zhTW = "被棄者"}, {{-357,-1596.2,62}}, false, 138667, 0},
+    {3355, 3, "The Butcher", {deDE = "Der Schlächter", esES = "El Carnicero", esMX = "El Carnicero", frFR = "Le Boucher", koKR = "도살자", ptBR = "O Carniceiro", ruRU = "Мясник", zhCN = "屠夫", zhTW = "屠夫"}, {{-196.5,-1470.3,61}}, false, 144188, 0},
+    {3408, 4, "Lordaeron Captain", {deDE = "Hauptmann von Lordaeron", esES = "Capitán de Lordaeron", esMX = "Capitán de Lordaeron", frFR = "Capitaine de Lordaeron", koKR = "로데론 부대장", ptBR = "Capitão de Lordaeron", ruRU = "Лордеронский капитан", zhCN = "洛丹伦上尉", zhTW = "羅德隆隊長"}, {}, false, 139050, 2},
+    {3411, 5, "Viktor the Vile", {deDE = "Viktor der Üble", esES = "Viktor el Abyecto", esMX = "Viktor, el Vil", frFR = "Viktor le Vil", koKR = "비열한 빅토르", ptBR = "Viktor, o Vil", ruRU = "Виктор Вероломный", zhCN = "邪恶的维克多", zhTW = "邪惡的維多"}, {{-389.9,-1510,62}}, false, 139455, 0},
+    {3412, 6, "Bjork", {koKR = "비요크", ruRU = "Бьорк", zhCN = "比约克", zhTW = "布喬克"}, {{-391.8,-1800,62}}, false, 144170, 0},
+    {3354, 7, "Rath'mael", {frFR = "Rath’mael", koKR = "라스마엘", ruRU = "Рат'маэль", zhCN = "拉斯玛尔", zhTW = "拉斯梅爾"}, {{-310.9,-1547.5,62}}, false, 144175, 0},
   },
   rares = {
   },
 }
 B[3001] = {
   bosses = {
-    {3498, 1, "Titanosaur", {deDE = "Titanosaurus", esES = "Titanosaurio", esMX = "Titanosaurio", frFR = "Titanosaure", koKR = "티타노사우루스", ptBR = "Titanossauro", ruRU = "Титанозавр", zhCN = "泰坦巨龙", zhTW = "泰坦龍"}, {}, false, 0, 2},
-    {3499, 2, "Ravasaur Hunters", {deDE = "Ravasaurusjäger", esES = "Ravasaurios cazadores", esMX = "Cazadores ravasaurios", frFR = "Ravasaures chasseurs", koKR = "갈퀴발톱 라바사우루스", ptBR = "Ravassauros Caçadores", ruRU = "Равазавры-охотники", zhCN = "暴掠龙猎手", zhTW = "狩獵暴掠龍"}, {}, false, 0, 2},
-    {3500, 3, "Thunderhoof", {esES = "Pezuñatrueno", esMX = "Pezuña Trueno", frFR = "Sabot-Tonnerre", koKR = "천둥발굽", ptBR = "Casco do Trovão", ruRU = "Громокопыт", zhCN = "雷蹄", zhTW = "雷蹄"}, {}, false, 0, 2},
-    {3501, 4, "Venomridge", {deDE = "Giftkamm", esES = "Crestaveneno", esMX = "Cimaveneno", frFR = "Crête-venin", koKR = "맹독마루", ptBR = "Peçonhalta", ruRU = "Ядогорб", zhCN = "毒脊", zhTW = "毒脊"}, {}, false, 0, 2},
-    {3507, 5, "Direhorn Matriarch", {deDE = "Terrorhornmatriarchin", esES = "Matriarca Cuernoatroz", esMX = "Matriarca cuernoatroz", frFR = "Matriarche navrecorne", koKR = "암컷 공포뿔", ptBR = "Matriarca Escornante", ruRU = "Дикорог-матриарх", zhCN = "恐角龙母", zhTW = "恐角龍族母"}, {}, false, 0, 2},
-    {3503, 6, "Cinder", {deDE = "Zunder", esES = "Cenizas", esMX = "Ceniza", frFR = "Braise", koKR = "잉걸불", ptBR = "Brasa", ruRU = "Пепел", zhCN = "烈火", zhTW = "燼火"}, {}, false, 0, 2},
-    {3504, 7, "King Op", {deDE = "König Op", esES = "Rey Op", esMX = "Rey Op", frFR = "Roi Op", koKR = "왕 오프", ptBR = "Rei Op", ruRU = "Король Оп", zhCN = "奥普国王", zhTW = "歐普王"}, {}, false, 0, 2},
-    {3597, 8, "Snowtalon", {deDE = "Schneekralle", esES = "Garfanieve", esMX = "Garranieve", frFR = "Serre-neigeuse", koKR = "눈갈퀴", ptBR = "Garra-de-neve", ruRU = "Снежнокоготь", zhCN = "雪爪", zhTW = "雪爪"}, {}, false, 0, 2},
-    {3505, 9, "Bolt", {esES = "Rayo", esMX = "Rayo", frFR = "Fulguro", koKR = "쏜살", ptBR = "Seta", ruRU = "Электр", zhCN = "霹雳", zhTW = "螺栓"}, {}, false, 0, 2},
-    {3600, 10, "Vitrix", {koKR = "비트릭스", ruRU = "Витрикс", zhCN = "翠鳞", zhTW = "維崔斯"}, {}, false, 0, 2},
-    {3502, 11, "Nanaya", {koKR = "나나야", ruRU = "Нанайя", zhCN = "娜娜亚", zhTW = "娜娜雅"}, {}, false, 0, 2},
+    {3498, 1, "Titanosaur", {deDE = "Titanosaurus", esES = "Titanosaurio", esMX = "Titanosaurio", frFR = "Titanosaure", koKR = "티타노사우루스", ptBR = "Titanossauro", ruRU = "Титанозавр", zhCN = "泰坦巨龙", zhTW = "泰坦龍"}, {{861,5657.1,21}}, false, 142989, 0},
+    {3499, 2, "Ravasaur Hunters", {deDE = "Ravasaurusjäger", esES = "Ravasaurios cazadores", esMX = "Cazadores ravasaurios", frFR = "Ravasaures chasseurs", koKR = "갈퀴발톱 라바사우루스", ptBR = "Ravassauros Caçadores", ruRU = "Равазавры-охотники", zhCN = "暴掠龙猎手", zhTW = "狩獵暴掠龍"}, {{1655.7,5634.8,42}}, false, 0, 0},
+    {3500, 3, "Thunderhoof", {esES = "Pezuñatrueno", esMX = "Pezuña Trueno", frFR = "Sabot-Tonnerre", koKR = "천둥발굽", ptBR = "Casco do Trovão", ruRU = "Громокопыт", zhCN = "雷蹄", zhTW = "雷蹄"}, {{1435.4,5919.5,7}}, false, 144514, 0},
+    {3501, 4, "Venomridge", {deDE = "Giftkamm", esES = "Crestaveneno", esMX = "Cimaveneno", frFR = "Crête-venin", koKR = "맹독마루", ptBR = "Peçonhalta", ruRU = "Ядогорб", zhCN = "毒脊", zhTW = "毒脊"}, {{1240.4,5922.7,10}}, false, 144511, 0},
+    {3507, 5, "Direhorn Matriarch", {deDE = "Terrorhornmatriarchin", esES = "Matriarca Cuernoatroz", esMX = "Matriarca cuernoatroz", frFR = "Matriarche navrecorne", koKR = "암컷 공포뿔", ptBR = "Matriarca Escornante", ruRU = "Дикорог-матриарх", zhCN = "恐角龙母", zhTW = "恐角龍族母"}, {{1721.5,5818.8,13}}, false, 144515, 0},
+    {3503, 6, "Cinder", {deDE = "Zunder", esES = "Cenizas", esMX = "Ceniza", frFR = "Braise", koKR = "잉걸불", ptBR = "Brasa", ruRU = "Пепел", zhCN = "烈火", zhTW = "燼火"}, {{854.9,5901.9,112.5}}, false, 143035, 0},
+    {3504, 7, "King Op", {deDE = "König Op", esES = "Rey Op", esMX = "Rey Op", frFR = "Roi Op", koKR = "왕 오프", ptBR = "Rei Op", ruRU = "Король Оп", zhCN = "奥普国王", zhTW = "歐普王"}, {}, false, 143129, 2},
+    {3597, 8, "Snowtalon", {deDE = "Schneekralle", esES = "Garfanieve", esMX = "Garranieve", frFR = "Serre-neigeuse", koKR = "눈갈퀴", ptBR = "Garra-de-neve", ruRU = "Снежнокоготь", zhCN = "雪爪", zhTW = "雪爪"}, {{795.8,5440.2,21}}, false, 143122, 0},
+    {3505, 9, "Bolt", {esES = "Rayo", esMX = "Rayo", frFR = "Fulguro", koKR = "쏜살", ptBR = "Seta", ruRU = "Электр", zhCN = "霹雳", zhTW = "螺栓"}, {{1215.3,5919.6,9}}, false, 143063, 0},
+    {3600, 10, "Vitrix", {koKR = "비트릭스", ruRU = "Витрикс", zhCN = "翠鳞", zhTW = "維崔斯"}, {{1325.4,5552.1,34}}, false, 147098, 0},
+    {3502, 11, "Nanaya", {koKR = "나나야", ruRU = "Нанайя", zhCN = "娜娜亚", zhTW = "娜娜雅"}, {{1583.8,5836.9,37}}, false, 143832, 0},
   },
   rares = {
   },
 }
 B[3039] = {
   bosses = {
-    {3450, 1, "Slavecrusher Grox", {deDE = "Sklavenbrecher Grox", esES = "Machacaesclavos Grox", esMX = "Muelesclavos Grox", frFR = "Brise-esclave Grox", koKR = "노예파괴자 그록스", ptBR = "Grox Esmaga-escravos", ruRU = "Рабомучитель Грокс", zhCN = "碎奴者格罗克斯", zhTW = "碎奴者古羅斯"}, {}, false, 0, 2},
-    {3452, 2, "Twilight Commander Zarmok", {deDE = "Twilight-Kommandant Zarmok", esES = "Comandante Crepuscular Zarmok", esMX = "Comandante Crepuscular Zarmok", frFR = "Commandant du Crépuscule Zarmok", koKR = "황혼의 사령관 자르모크", ptBR = "Comandante do Crepúsculo Zarmok", ruRU = "Сумеречный командир Зармок", zhCN = "暮光指挥官扎尔莫克", zhTW = "暮光指揮官札莫克"}, {}, false, 0, 2},
-    {3453, 3, "Handler Ashka", {deDE = "Tierführerin Ashka", esES = "Cuidadora Ashka", esMX = "Líder bélica Ashka", frFR = "Dresseuse Ashka", koKR = "조련사 아쉬카", ptBR = "Domadora Ashka", ruRU = "Укротительница Ашка", zhCN = "驯兽师阿什卡", zhTW = "管理員艾絲卡"}, {}, false, 0, 2},
-    {3449, 4, "Nar'gurk", {frFR = "Nar’gurk", koKR = "나르구르크", ruRU = "Нар'гурк", zhCN = "纳古克", zhTW = "納古克"}, {}, false, 0, 2},
-    {3451, 5, "Overseer Mugg", {deDE = "Aufseher Mugg", esES = "Sobrestante Mugg", esMX = "Sobrestante Mugg", frFR = "Suzerain Mugg", koKR = "감독관 머그", ptBR = "Feitor Mugg", ruRU = "Надзиратель Магг", zhCN = "监工莫格", zhTW = "監督者馬戈"}, {}, false, 0, 2},
+    {3450, 1, "Slavecrusher Grox", {deDE = "Sklavenbrecher Grox", esES = "Machacaesclavos Grox", esMX = "Muelesclavos Grox", frFR = "Brise-esclave Grox", koKR = "노예파괴자 그록스", ptBR = "Grox Esmaga-escravos", ruRU = "Рабомучитель Грокс", zhCN = "碎奴者格罗克斯", zhTW = "碎奴者古羅斯"}, {{3860.4,7481,135}}, false, 141217, 0},
+    {3452, 2, "Twilight Commander Zarmok", {deDE = "Twilight-Kommandant Zarmok", esES = "Comandante Crepuscular Zarmok", esMX = "Comandante Crepuscular Zarmok", frFR = "Commandant du Crépuscule Zarmok", koKR = "황혼의 사령관 자르모크", ptBR = "Comandante do Crepúsculo Zarmok", ruRU = "Сумеречный командир Зармок", zhCN = "暮光指挥官扎尔莫克", zhTW = "暮光指揮官札莫克"}, {{4059.8,7476.6,152}}, false, 141219, 0},
+    {3453, 3, "Handler Ashka", {deDE = "Tierführerin Ashka", esES = "Cuidadora Ashka", esMX = "Líder bélica Ashka", frFR = "Dresseuse Ashka", koKR = "조련사 아쉬카", ptBR = "Domadora Ashka", ruRU = "Укротительница Ашка", zhCN = "驯兽师阿什卡", zhTW = "管理員艾絲卡"}, {{4453.5,7304.9,172.5}}, false, 141443, 0},
+    {3449, 4, "Nar'gurk", {frFR = "Nar’gurk", koKR = "나르구르크", ruRU = "Нар'гурк", zhCN = "纳古克", zhTW = "納古克"}, {{4045.2,7305.4,262}}, false, 141215, 0},
+    {3451, 5, "Overseer Mugg", {deDE = "Aufseher Mugg", esES = "Sobrestante Mugg", esMX = "Sobrestante Mugg", frFR = "Suzerain Mugg", koKR = "감독관 머그", ptBR = "Feitor Mugg", ruRU = "Надзиратель Магг", zhCN = "监工莫格", zhTW = "監督者馬戈"}, {{4573.1,6854.4,243}}, false, 141218, 0},
   },
   rares = {
   },
 }
 B[3065] = {
   bosses = {
-    {3493, 1, "Faldrim Anvilmar", {esES = "Faldrim Yunquemar", esMX = "Faldrim Yunquemar", frFR = "Faldrim Courbenclume", koKR = "팔드림 앤빌마", ptBR = "Faldrim Sidermar", ruRU = "Фалдрим Старая Наковальня", zhCN = "法德林·安威玛尔", zhTW = "法爾椎‧安威瑪"}, {}, false, 0, 2},
+    {3493, 1, "Faldrim Anvilmar", {esES = "Faldrim Yunquemar", esMX = "Faldrim Yunquemar", frFR = "Faldrim Courbenclume", koKR = "팔드림 앤빌마", ptBR = "Faldrim Sidermar", ruRU = "Фалдрим Старая Наковальня", zhCN = "法德林·安威玛尔", zhTW = "法爾椎‧安威瑪"}, {}, false, 142826, 2},
     {3495, 2, "Infurnus", {koKR = "인퍼르누스", ruRU = "Инфурий", zhCN = "茵弗努斯", zhTW = "英弗努斯"}, {}, false, 0, 2},
-    {3494, 3, "Plunder", {deDE = "Plünderung", esES = "Saqueo", esMX = "Saqueador", frFR = "Pillage", koKR = "약탈골렘", ptBR = "Butim", ruRU = "Крад", zhCN = "劫掠者", zhTW = "掠奪者"}, {}, false, 0, 2},
-    {3496, 4, "Durgen Dirgehammer", {esES = "Durgen Martillo Funesto", esMX = "Durgen Martillo de Endecha", frFR = "Durgen Mornemartel", koKR = "드루겐 더지해머", ptBR = "Durgen Martelúgubre", ruRU = "Дарген Сокрушающий Молот", zhCN = "杜根·挽锤", zhTW = "杜爾根‧戴格哈默"}, {}, false, 0, 2},
+    {3494, 3, "Plunder", {deDE = "Plünderung", esES = "Saqueo", esMX = "Saqueador", frFR = "Pillage", koKR = "약탈골렘", ptBR = "Butim", ruRU = "Крад", zhCN = "劫掠者", zhTW = "掠奪者"}, {}, false, 142840, 2},
+    {3496, 4, "Durgen Dirgehammer", {esES = "Durgen Martillo Funesto", esMX = "Durgen Martillo de Endecha", frFR = "Durgen Mornemartel", koKR = "드루겐 더지해머", ptBR = "Durgen Martelúgubre", ruRU = "Дарген Сокрушающий Молот", zhCN = "杜根·挽锤", zhTW = "杜爾根‧戴格哈默"}, {}, false, 142837, 2},
   },
   rares = {
   },

@@ -10,12 +10,13 @@ local Call, T = ns.Call, ns.T
 local A = {}
 ns.Atlas = A
 
-local SIDE = 300            -- ancho del listado
-local GAP = 16              -- separación entre listado y panel derecho
-local CARD_H, CARD_GAP = 58, 4
+local SIDE = 250            -- ancho del índice
+local GAP = 16              -- separación entre índice y panel derecho
+local CARD_H, CARD_GAP = 30, 2   -- filas del índice: solo el nombre (las imágenes van en la galería)
 local HEAD_H = 26
-local THUMB_W, THUMB_H = 100, 50
-local GCARD_W, GCARD_IMG, GCARD_H, GCARD_GAP = 222, 111, 140, 12
+local GCARD_W, GCARD_IMG, GCARD_H, GCARD_GAP = 218, 112, 142, 12
+local LOCK_ART = "groupfinder-icon-lock"
+local LOCK_FILE = "Interface\\LFGFrame\\UI-LFG-ICON-LOCK"
 local BRONZE = { 0.54, 0.42, 0.18 }
 local KIND_KEY = { [1] = "dungeons", [2] = "raids", [3] = "battlegrounds" }
 local FILTERS = { { id = "all", key = "filter_all" }, { id = 1, key = "dungeons" }, { id = 2, key = "raids" },
@@ -28,11 +29,19 @@ local entries = {}          -- { id, map, name, kind, search, card, gcard }
 local filter, query = "all", ""
 local selected
 local canvas, mapArea, marker, arrow, scaleBar, scaleText, mapTitle, mapSub
+local maq, compass, hintText -- maqueta 3D (Maqueta.lua), rosa de los vientos y ayuda del ratón
 local bossList
+local drawer, drawerMode    -- panel de misiones y botín (QuestLoot.lua): "quests", "loot" o nil
 local foot = {}
 local trail, trailDots = {}, {}
 local follow = true
 local dragging
+-- capas por encima del mapa: la maqueta ocupa varios niveles de marco (ns.Maqueta.LEVELS)
+local OVER = 20
+
+-- lienzo activo: la maqueta en 3D, el plano en 2D
+local function is3D() return ns.db and ns.db.atlas3d and true or false end
+local function view() return is3D() and maq or canvas end
 
 ---------------------------------------------------------------------------
 -- Piezas
@@ -86,6 +95,36 @@ local function setPreview(tex, id)
   end
 end
 
+-- pantalla de carga de la instancia (Data/LoadScreens.lua), recortada por el centro para llenar
+-- w x h sin deformarla; false si no tiene
+local function setLoadScreen(tex, id, w, h)
+  local ls = ns.LoadScreens and ns.LoadScreens[id]
+  if not ls then return false end
+  tex:SetTexture(ls[1])
+  local img, box = ls[2] or 16 / 9, w / h
+  if box > img then
+    local f = img / box
+    tex:SetTexCoord(0, 1, (1 - f) / 2, (1 + f) / 2)
+  else
+    local f = box / img
+    tex:SetTexCoord((1 - f) / 2, (1 + f) / 2, 0, 1)
+  end
+  tex:SetVertexColor(1, 1, 1)
+  return true
+end
+
+-- velo en degradado (oscuro a un lado) para que el texto se lea sobre la imagen
+local function fade(parent, layer, orient, a1, a2)
+  local t = parent:CreateTexture(nil, layer)
+  t:SetColorTexture(1, 1, 1, 1)
+  if CreateColor and t.SetGradient then
+    t:SetGradient(orient, CreateColor(0, 0, 0, a1), CreateColor(0, 0, 0, a2))
+  else
+    t:SetColorTexture(0, 0, 0, (a1 + a2) / 2)
+  end
+  return t
+end
+
 -- botón de piedra con texto cambiable
 local function plateButton(parent, onClick)
   local b = CreateFrame("Button", nil, parent)
@@ -98,9 +137,106 @@ local function plateButton(parent, onClick)
     fs:SetText(text)
     self:SetWidth(math.max(96, (fs:GetStringWidth() or 60) + 32))
   end
+  -- encendido: queda en ámbar (pestañas de misiones y botín)
+  function b:SetActive(on)
+    self.active = on and true or false
+    plate.Row(on and 224 or 192)
+    fs:SetTextColor(unpack(on and UI.AMBER or UI.INK))
+  end
   b:SetScript("OnEnter", function() plate.Row(224); fs:SetTextColor(unpack(UI.AMBER)) end)
-  b:SetScript("OnLeave", function() plate.Row(192); fs:SetTextColor(unpack(UI.INK)) end)
+  b:SetScript("OnLeave", function(self) if not self.active then plate.Row(192); fs:SetTextColor(unpack(UI.INK)) end end)
   b:SetScript("OnClick", function() UI.click(); onClick() end)
+  return b
+end
+
+-- Botón de Forever (common-button-tertiary-*-c60, partido en tres para estirarlo) con un icono del
+-- micromenú a la izquierda y el texto en Friz Quadrata con sombra. Misiones y botín.
+local TERTIARY = { normal = "common-button-tertiary-normal-c60", hover = "common-button-tertiary-hover-c60",
+  pressed = "common-button-tertiary-pressed-c60", selected = "common-button-tertiary-selected-c60" }
+local function sliceAtlas(tex, name, part)
+  local info = ns.ForeverArtInfo(name) or (C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name))
+  local file = info and (info.file or info.filename)
+  if not file then return false end
+  local l, r = info.leftTexCoord, info.rightTexCoord
+  local cap = (r - l) * 0.34
+  if part == "L" then r = l + cap elseif part == "R" then l = r - cap else l, r = l + cap, r - cap end
+  tex:SetTexture(file)
+  tex:SetTexCoord(l, r, info.topTexCoord, info.bottomTexCoord)
+  return true
+end
+
+-- icono: un atlas, o { atlas, {x0, y0, x1, y1} recorte en fracciones, archivo de respaldo }
+local function setIcon(tex, spec)
+  if type(spec) == "string" then spec = { spec } end
+  local info = ns.ForeverArtInfo(spec[1]) or (C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(spec[1]))
+  local file = info and (info.file or info.filename)
+  if file then
+    local l, r, t, b = info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord
+    local c = spec[2] or { 0, 0, 1, 1 }
+    tex:SetTexture(file)
+    tex:SetTexCoord(l + (r - l) * c[1], l + (r - l) * c[3], t + (b - t) * c[2], t + (b - t) * c[4])
+    return true
+  end
+  if spec[3] then tex:SetTexture(spec[3]); return true end
+  return false
+end
+
+-- la bolsita del cursor al despojar (sin la punta de la flecha) y el libro de misiones del micromenú
+local LOOT_ICON = { "cursor_lootall_128", { 0.19, 0.19, 0.97, 0.97 }, "Interface\\CURSOR\\LootAll" }
+local QUEST_ICON = "questlog-up-c60"
+
+local function foreverButton(parent, iconAtlas, onClick)
+  local H = 36
+  local b = CreateFrame("Button", nil, parent)
+  b:SetHeight(H)
+  local L = b:CreateTexture(nil, "BACKGROUND")
+  local C = b:CreateTexture(nil, "BACKGROUND")
+  local R = b:CreateTexture(nil, "BACKGROUND")
+  local cap = math.floor(H * 46 / 34 * 0.34 + 0.5)
+  L:SetPoint("TOPLEFT"); L:SetPoint("BOTTOMLEFT"); L:SetWidth(cap)
+  R:SetPoint("TOPRIGHT"); R:SetPoint("BOTTOMRIGHT"); R:SetWidth(cap)
+  C:SetPoint("TOPLEFT", L, "TOPRIGHT"); C:SetPoint("BOTTOMRIGHT", R, "BOTTOMLEFT")
+  local forever = sliceAtlas(L, TERTIARY.normal, "L")
+  local plate
+  if not forever then                       -- sin los atlas de Forever, la placa de siempre
+    L:Hide(); C:Hide(); R:Hide()
+    plate = UI.threeSlice(b, 128, 12, 10)
+    plate.Row(192)
+  end
+  local function look(state)
+    if forever then
+      local n = TERTIARY[state] or TERTIARY.normal
+      sliceAtlas(L, n, "L"); sliceAtlas(C, n, "C"); sliceAtlas(R, n, "R")
+    else
+      plate.Row((state == "normal") and 192 or 224)
+    end
+  end
+  local icon = b:CreateTexture(nil, "ARTWORK")
+  icon:SetSize(26, 26)
+  icon:SetPoint("LEFT", 10, 0)
+  local hasIcon = setIcon(icon, iconAtlas)
+  icon:SetShown(hasIcon and true or false)
+  local fs = b:CreateFontString(nil, "OVERLAY")
+  fs:SetFont(ns.FONT_TEXT or "Fonts\\FRIZQT__.TTF", 15, "")
+  fs:SetShadowOffset(1, -1)
+  fs:SetShadowColor(0, 0, 0, 1)
+  fs:SetPoint("LEFT", hasIcon and icon or b, hasIcon and "RIGHT" or "LEFT", hasIcon and 6 or 14, 0)
+  fs:SetTextColor(unpack(UI.GOLD or { 1, 0.82, 0 }))
+  function b:SetLabel(text)
+    fs:SetText(text)
+    self:SetWidth(math.max(110, (fs:GetStringWidth() or 60) + (hasIcon and 54 or 28) + 12))
+  end
+  function b:SetActive(on)
+    self.active = on and true or false
+    look(on and "selected" or "normal")
+    if on then fs:SetTextColor(1, 1, 1) else fs:SetTextColor(unpack(UI.GOLD or { 1, 0.82, 0 })) end
+  end
+  b:SetScript("OnEnter", function(self) if not self.active then look("hover") end end)
+  b:SetScript("OnLeave", function(self) look(self.active and "selected" or "normal") end)
+  b:SetScript("OnMouseDown", function() look("pressed") end)
+  b:SetScript("OnMouseUp", function(self) look(self.active and "selected" or "normal") end)
+  b:SetScript("OnClick", function() UI.click(); onClick() end)
+  look("normal")
   return b
 end
 
@@ -165,6 +301,21 @@ local function scrollPanel(parent)
   return o
 end
 
+-- instancia que no consta en Forever (Data/LoadScreens.lua, ns.ForeverConfirmed)
+local function unconfirmed(id) return ns.ForeverConfirmed and not ns.ForeverConfirmed[id] or false end
+
+-- candado de Forever (o el del buscador de grupos)
+local function lockIcon(parent, layer, size)
+  local t = parent:CreateTexture(nil, layer or "OVERLAY")
+  t:SetSize(size * 63 / 76, size)
+  if not ns.SetForeverArt(t, LOCK_ART) then t:SetTexture(LOCK_FILE) end
+  return t
+end
+
+local function lockTooltip(owner)
+  UI.tooltip(owner, T("unconfirmed"), T("unconfirmed_tip"))
+end
+
 ---------------------------------------------------------------------------
 -- Datos
 ---------------------------------------------------------------------------
@@ -172,7 +323,7 @@ local function collect()
   wipe(entries)
   for id, m in pairs(ns.Maps or {}) do
     local name = ns.MapName(m)
-    entries[#entries + 1] = { id = id, map = m, name = name, kind = kindOf(m),
+    entries[#entries + 1] = { id = id, map = m, name = name, kind = kindOf(m), locked = unconfirmed(id),
       search = (name .. " " .. (m.name or "")):lower() }
   end
   table.sort(entries, function(a, b)
@@ -192,14 +343,15 @@ end
 ---------------------------------------------------------------------------
 local hereID
 
+
 local function paintCard(e)
   local c = e.card
   if not c then return end
   local on, here = selected == e.id, hereID == e.id
-  c.bg:SetColorTexture(on and 0.20 or 0.06, on and 0.14 or 0.05, on and 0.07 or 0.04, on and 0.85 or 0.55)
-  c.edge(on and UI.AMBER[1] or BRONZE[1], on and UI.AMBER[2] or BRONZE[2], on and UI.AMBER[3] or BRONZE[3],
-    on and 0.9 or (c.hover and 0.7 or 0.25))
-  c.name:SetTextColor(unpack((on or c.hover) and UI.AMBER or UI.INK))
+  c.bar:SetShown(on or c.hover)
+  c.bar:SetAlpha(on and 1 or 0.5)
+  local soft = e.locked and not (on or c.hover)
+  c.name:SetTextColor(unpack((on or c.hover) and UI.AMBER or (soft and UI.INK_SOFT or UI.INK)))
   c.here:SetShown(here)
   if e.gcard then
     local g = e.gcard
@@ -209,37 +361,36 @@ local function paintCard(e)
   end
 end
 
+-- fila del índice: solo el nombre (las imágenes están en la galería), la franja de selección de
+-- las opciones de Forever, "aquí" si estás dentro y el candado si no consta en Forever
 local function buildCard(parent, e)
   local c = CreateFrame("Button", nil, parent)
   c:SetSize(SIDE - 12, CARD_H)
-  c.bg = solid(c, "BACKGROUND", 0, 0, 0, 0.5)
-  c.bg:SetAllPoints()
-  c.edge = outline(c, BRONZE[1], BRONZE[2], BRONZE[3], 0.25)
-  local thumb = c:CreateTexture(nil, "ARTWORK")
-  thumb:SetSize(THUMB_W, THUMB_H)
-  thumb:SetPoint("LEFT", 4, 0)
-  setPreview(thumb, e.id)
-  local tf = CreateFrame("Frame", nil, c)
-  tf:SetAllPoints(thumb)
-  outline(tf, BRONZE[1], BRONZE[2], BRONZE[3], 0.8, "OVERLAY")
-  c.name = UI.label(c, 12, UI.INK)
-  c.name:SetPoint("TOPLEFT", thumb, "TOPRIGHT", 10, -3)
-  c.name:SetPoint("RIGHT", c, "RIGHT", -8, 0)
-  c.name:SetHeight(30)
-  c.name:SetJustifyV("TOP")
-  if c.name.SetWordWrap then c.name:SetWordWrap(true) end
-  c.name:SetText(e.name)
-  local kind = UI.label(c, 10, UI.INK_SOFT)
-  kind:SetPoint("BOTTOMLEFT", thumb, "BOTTOMRIGHT", 10, 2)
-  kind:SetText(T(KIND_KEY[e.kind]))
-  c.here = UI.label(c, 10, UI.AMBER)
-  c.here:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -8, 6)
+  c.bar = c:CreateTexture(nil, "BACKGROUND")
+  c.bar:SetAllPoints()
+  if not ns.SetForeverArt(c.bar, "options_list_hover-c60") then c.bar:SetColorTexture(0.95, 0.78, 0.4, 0.16) end
+  c.bar:Hide()
+  local right = -8
+  if e.locked then
+    local lock = lockIcon(c, "OVERLAY", 16)
+    lock:SetPoint("RIGHT", right, 0)
+    right = right - 20
+  end
+  c.here = UI.label(c, 11, UI.AMBER)
+  c.here:SetPoint("RIGHT", right, 0)
   c.here:SetJustifyH("RIGHT")
   c.here:SetText(T("here_now"))
   c.here:Hide()
+  c.name = UI.label(c, 13, UI.INK)
+  c.name:SetPoint("LEFT", 10, 0)
+  c.name:SetPoint("RIGHT", right - 4, 0)
+  c.name:SetJustifyH("LEFT")
+  if c.name.SetWordWrap then c.name:SetWordWrap(false) end
+  c.name:SetText(e.name)
   c:SetScript("OnEnter", function() c.hover = true; paintCard(e) end)
   c:SetScript("OnLeave", function() c.hover = false; paintCard(e) end)
   c:SetScript("OnClick", function() UI.click(); A.Select(e.id) end)
+  if e.locked then lockTooltip(c) end
   e.card = c
 end
 
@@ -249,7 +400,18 @@ local function buildGalleryCard(parent, e)
   local img = g:CreateTexture(nil, "ARTWORK")
   img:SetSize(GCARD_W, GCARD_IMG)
   img:SetPoint("TOP")
-  setPreview(img, e.id)
+  -- la pantalla de carga y, en la esquina, la planta
+  if setLoadScreen(img, e.id, GCARD_W, GCARD_IMG) then
+    local inset = g:CreateTexture(nil, "ARTWORK", nil, 2)
+    inset:SetSize(84, 42)
+    inset:SetPoint("BOTTOMRIGHT", img, "BOTTOMRIGHT", -6, 6)
+    setPreview(inset, e.id)
+    local insetF = CreateFrame("Frame", nil, g)
+    insetF:SetAllPoints(inset)
+    outline(insetF, BRONZE[1], BRONZE[2], BRONZE[3], 0.95, "OVERLAY")
+  else
+    setPreview(img, e.id)
+  end
   local frameF = CreateFrame("Frame", nil, g)
   frameF:SetAllPoints(img)
   outline(frameF, BRONZE[1], BRONZE[2], BRONZE[3], 0.9, "OVERLAY")
@@ -269,6 +431,14 @@ local function buildGalleryCard(parent, e)
   g.here:SetPoint("TOPRIGHT", img, "TOPRIGHT", -6, -5)
   g.here:SetText(T("here_now"))
   g.here:Hide()
+  if e.locked then
+    -- sin confirmar en Forever: la imagen apagada y el candado en la esquina
+    img:SetDesaturated(true)
+    img:SetVertexColor(0.6, 0.6, 0.6)
+    local badge = lockIcon(frameF, "OVERLAY", 30)
+    badge:SetPoint("TOPLEFT", img, "TOPLEFT", 6, -6)
+    lockTooltip(g)
+  end
   g:SetScript("OnEnter", function() g.hover = true; paintCard(e) end)
   g:SetScript("OnLeave", function() g.hover = false; paintCard(e) end)
   g:SetScript("OnClick", function() UI.click(); A.Select(e.id) end)
@@ -460,7 +630,7 @@ local function buildCompass(parent)
   local c = CreateFrame("Frame", nil, parent)
   c:SetSize(64, 64)
   c:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -14, 14)
-  c:SetFrameLevel(parent:GetFrameLevel() + 6)
+  c:SetFrameLevel(parent:GetFrameLevel() + OVER + 6)
   local function spoke(ang, len, thick, red)
     local l = c:CreateLine(nil, "OVERLAY")
     local col = red and { 0.9, 0.2, 0.15 } or ns.PAPER
@@ -479,13 +649,14 @@ local function buildCompass(parent)
   local n = UI.label(c, 13, ns.PAPER, ns.FONT_TITLE)
   n:SetPoint("BOTTOM", c, "TOP", 0, -2)
   n:SetText("N")
+  return c
 end
 
 local function buildScaleBar(parent)
   local bar = CreateFrame("Frame", nil, parent)
   bar:SetSize(120, 20)
   bar:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 16, 14)
-  bar:SetFrameLevel(parent:GetFrameLevel() + 6)
+  bar:SetFrameLevel(parent:GetFrameLevel() + OVER + 6)
   bar.segments = {}
   for i = 1, 4 do
     local seg = solid(bar, "OVERLAY", ns.PAPER[1], ns.PAPER[2], ns.PAPER[3], i % 2 == 1 and 0.9 or 0.3)
@@ -523,6 +694,10 @@ end
 local function fitMap()
   local map = canvas.map
   if not map then return end
+  if maq and maq.map == map then
+    maq:SetView(ns.Maqueta.DEFAULT_YAW, ns.Maqueta.DEFAULT_PITCH)
+    maq:Fit()
+  end
   local b = map.focus or map.bounds   -- la parte propia de la instancia, sin el exterior
   local aw, ah = mapArea:GetWidth() or 600, mapArea:GetHeight() or 400
   canvas.ox, canvas.oy = (b[1] + b[3]) / 2, (b[2] + b[4]) / 2
@@ -534,6 +709,32 @@ local function updateFooter()
   foot.follow:SetLabel(follow and T("following") or T("follow_me"))
   foot.trail:SetLabel(ns.db.trail ~= false and T("trail_on") or T("trail_off"))
   foot.follow:SetShown(hereID ~= nil and hereID == selected)
+  foot.view:SetLabel(is3D() and T("view_2d") or T("view_3d"))
+  if hintText then
+    hintText:SetText(is3D() and T("hint_3d") or T("hint"))
+    -- con el panel de misiones o de botín encima, la ayuda del mapa no asoma bajo su pie
+    hintText:SetShown(not drawerMode)
+  end
+  local nq = selected and ns.QuestLoot.Count(selected) or 0
+  foot.quests:SetLabel(nq > 0 and T("ql_quests_n", nq) or T("ql_quests"))
+  foot.loot:SetLabel(T("ql_loot"))
+  foot.quests:SetActive(drawerMode == "quests")
+  foot.loot:SetActive(drawerMode == "loot")
+  -- con el panel abierto, la rosa de los vientos se aparta a su izquierda
+  if compass then
+    compass:ClearAllPoints()
+    compass:SetPoint("BOTTOMRIGHT", mapArea, "BOTTOMRIGHT", drawerMode and -(drawer:GetWidth() + 4) or -14, 14)
+  end
+  if compass then compass:SetShown(not is3D()) end
+  if scaleBar then scaleBar:SetShown(not is3D()) end
+end
+
+-- abre o cierra el panel de misiones o de botín ("quests"/"loot"); el mismo otra vez lo cierra
+local function toggleDrawer(mode)
+  drawerMode = (drawerMode ~= mode) and mode or nil
+  drawer:SetMap(selected)
+  drawer:SetMode(drawerMode)
+  updateFooter(); A.Redraw()
 end
 
 local function buildViewer(parent)
@@ -555,27 +756,33 @@ local function buildViewer(parent)
   dark:SetColorTexture(0.035, 0.03, 0.028, 0.92)
   local edgeF = CreateFrame("Frame", nil, viewer)
   edgeF:SetAllPoints(mapArea)
-  edgeF:SetFrameLevel(mapArea:GetFrameLevel() + 9)
+  edgeF:SetFrameLevel(mapArea:GetFrameLevel() + OVER + 9)
   outline(edgeF, BRONZE[1], BRONZE[2], BRONZE[3], 0.9, "OVERLAY")
   canvas = ns.Canvas.New(mapArea, "paper")
   canvas.frame:SetAllPoints(mapArea)
+  maq = ns.Maqueta.New(mapArea)
+  maq.frame:SetAllPoints(mapArea)
+  maq.frame:SetFrameLevel(mapArea:GetFrameLevel() + 1)
+  maq.frame:Hide()
   bossList = ns.BossList.Attach(mapArea, "paper")
+  bossList:SetFrameLevel(mapArea:GetFrameLevel() + OVER + 10)
   mapArea.dots = CreateFrame("Frame", nil, mapArea)
   mapArea.dots:SetAllPoints(mapArea)
-  mapArea.dots:SetFrameLevel(canvas.frame:GetFrameLevel() + 3)
+  mapArea.dots:SetFrameLevel(mapArea:GetFrameLevel() + OVER + 3)
   marker = CreateFrame("Frame", nil, mapArea)
   marker:SetSize(1, 1)
-  marker:SetFrameLevel(mapArea:GetFrameLevel() + 8)
+  marker:SetFrameLevel(mapArea:GetFrameLevel() + OVER + 8)
   arrow = ns.NewPlayerArrow(marker, "map", 30)
-  buildCompass(mapArea)
+  compass = buildCompass(mapArea)
   scaleBar = buildScaleBar(mapArea)
   local hintHolder = CreateFrame("Frame", nil, mapArea)
   hintHolder:SetAllPoints(mapArea)
-  hintHolder:SetFrameLevel(mapArea:GetFrameLevel() + 7)
+  hintHolder:SetFrameLevel(mapArea:GetFrameLevel() + OVER + 7)
   local hint = UI.label(hintHolder, 10, ns.PAPER)
   hint:SetPoint("BOTTOM", mapArea, "BOTTOM", 0, 8)
   hint:SetAlpha(0.7)
   hint:SetText(T("hint"))
+  hintText = hint
 
   mapArea:SetScript("OnMouseWheel", function(_, delta)
     if IsControlKeyDown and IsControlKeyDown() and ns.Options.WheelScale then
@@ -585,16 +792,24 @@ local function buildViewer(parent)
     local s = mapArea:GetEffectiveScale()
     local mx, my = mapArea:GetCenter()
     local dx, dy = cx / s - mx, my - cy / s
-    local wx, wy = canvas:Unproject(dx, dy)
-    canvas.scale = math.max(0.15, math.min(12, canvas.scale * (delta > 0 and 1.25 or 0.8)))
-    canvas.ox, canvas.oy = wx - dx / canvas.scale, wy - dy / canvas.scale
+    local v = view()
+    local wx, wy = v:Unproject(dx, dy)
+    v.scale = math.max(0.15, math.min(12, v.scale * (delta > 0 and 1.25 or 0.8)))
+    if v == maq then
+      local nx, ny = v:Unproject(dx, dy)
+      v.ox, v.oy = v.ox + wx - nx, v.oy + wy - ny
+    else
+      v.ox, v.oy = wx - dx / v.scale, wy - dy / v.scale
+    end
     if follow then follow = false; updateFooter() end
     A.Redraw()
   end)
   mapArea:SetScript("OnMouseDown", function(_, button)
     if button == "LeftButton" then
       local cx, cy = GetCursorPosition()
-      dragging = { cx, cy, canvas.ox, canvas.oy }
+      local v = view()
+      local pan = v ~= maq or (IsShiftKeyDown and IsShiftKeyDown())
+      dragging = { cx, cy, v.ox, v.oy, v.yaw, v.pitch, pan = pan }
     elseif button == "RightButton" then
       fitMap(); A.Redraw()
     end
@@ -605,6 +820,8 @@ local function buildViewer(parent)
   foot.back = plateButton(viewer, function() A.Select(nil) end)
   foot.back:SetLabel("« " .. T("gallery"))
   foot.back:SetPoint("BOTTOMLEFT", 0, 0)
+  foot.view = plateButton(viewer, function() A.Set3D(not is3D()) end)
+  foot.view:SetPoint("LEFT", foot.back, "RIGHT", 6, 0)
   foot.floors = plateButton(viewer, function()
     ns.db.floors = (ns.db.floors == "all") and "mine" or "all"
     updateFooter(); A.Redraw()
@@ -616,6 +833,34 @@ local function buildViewer(parent)
     updateFooter(); A.Redraw()
   end)
   foot.follow = plateButton(viewer, function() follow = true; updateFooter(); A.Redraw() end)
+  -- misiones y botín: arriba a la derecha, abren el panel sobre el lado derecho del mapa
+  drawer = ns.QuestLoot.AttachDrawer(mapArea, scrollPanel, mapArea:GetFrameLevel() + OVER + 12)
+  drawer.onChange = function() A.Redraw() end
+  -- en la ficha de una misión, el icono de la mazmorra de un sitio de dentro cierra el panel y
+  -- centra el plano en él (ya marcado); "Mostrar en el mapa" de un sitio de fuera abre el mapa del
+  -- juego en su zona, con la marca y el punto de ruta
+  drawer.onCenter = function(pt)
+    if drawerMode then toggleDrawer(drawerMode) end
+    if type(pt) == "table" and pt[1] then
+      canvas.ox, canvas.oy = pt[1], pt[2]
+      if maq then maq.ox, maq.oy = pt[1], pt[2] end
+      follow = false
+    end
+    updateFooter(); A.Redraw()
+  end
+  drawer.onWorld = function(q, place, role)
+    if ns.QuestPin and ns.QuestPin.Show(q, place, role) then
+      if ns.Options and ns.Options.Close then ns.Options.Close() end
+    end
+  end
+  foot.loot = foreverButton(viewer, LOOT_ICON, function() toggleDrawer("loot") end)
+  foot.loot:SetPoint("TOPRIGHT", viewer, "TOPRIGHT", 0, -7)
+  foot.quests = foreverButton(viewer, QUEST_ICON, function() toggleDrawer("quests") end)
+  foot.quests:SetPoint("RIGHT", foot.loot, "LEFT", -8, 0)
+  mapTitle:SetPoint("TOPRIGHT", foot.quests, "TOPLEFT", -12, 8)
+  mapTitle:SetWordWrap(false)
+  mapSub:SetPoint("TOPRIGHT", mapTitle, "BOTTOMRIGHT", 0, -3)
+  mapSub:SetWordWrap(false)
   foot.trail:SetPoint("BOTTOMRIGHT", 0, 0)
   foot.floors:SetPoint("RIGHT", foot.trail, "LEFT", -6, 0)
   foot.follow:SetPoint("RIGHT", foot.floors, "LEFT", -6, 0)
@@ -624,9 +869,22 @@ local function buildViewer(parent)
     if dragging then
       local cx, cy = GetCursorPosition()
       local s = mapArea:GetEffectiveScale()
-      canvas.ox = dragging[3] - (cx - dragging[1]) / s / canvas.scale
-      canvas.oy = dragging[4] + (cy - dragging[2]) / s / canvas.scale
-      if follow then follow = false; updateFooter() end
+      local v = view()
+      local mx, my = (cx - dragging[1]) / s, (cy - dragging[2]) / s
+      if not dragging.pan and v == maq then
+        v:SetView(dragging[5] - mx * 0.01, dragging[6] - my * 0.008)
+      elseif v == maq then
+        -- desplazar en el plano: el movimiento de pantalla vuelto a yardas del suelo
+        local u, w = -mx / v.scale, my / v.scale / math.max(0.05, math.cos(v.pitch))
+        local c, sn = math.cos(v.yaw), math.sin(v.yaw)
+        v.ox = dragging[3] + u * c + w * sn
+        v.oy = dragging[4] - u * sn + w * c
+        if follow then follow = false; updateFooter() end
+      else
+        v.ox = dragging[3] - mx / v.scale
+        v.oy = dragging[4] + my / v.scale
+        if follow then follow = false; updateFooter() end
+      end
     end
     A.Redraw()
   end)
@@ -729,11 +987,14 @@ end
 local lastTrailX, lastTrailY
 -- lienzo y lista de jefes del atlas (para las pruebas)
 function A.Canvas() return canvas end
+function A.Drawer() return drawer end
+function A.ToggleDrawer(mode) if built and drawer then toggleDrawer(mode) end end
 function A.BossList() return bossList end
 
 -- clic en un jefe de la lista: el mapa se centra en él y deja de seguirte
 local function pickBoss(x, y)
   canvas.ox, canvas.oy = x, y
+  if maq then maq.ox, maq.oy = x, y end
   follow = false
   A.Redraw()
 end
@@ -744,12 +1005,22 @@ function A.Redraw()
   local x, y, z, heading, _, fixed
   if live then x, y, z, heading, _, fixed = ns.Locator.Get() end
 
+  local v = view()
+  if v == maq and maq.map ~= canvas.map then
+    maq:SetMap(canvas.map)
+    maq:SetView(ns.Maqueta.DEFAULT_YAW, ns.Maqueta.DEFAULT_PITCH)
+    maq:Fit()
+  end
+  canvas.frame:SetShown(v == canvas)
+  maq.frame:SetShown(v == maq)
+
   if live and fixed then
-    if follow then canvas.ox, canvas.oy = x, y end
+    if follow then canvas.ox, canvas.oy = x, y; maq.ox, maq.oy, maq.oz = x, y, z end
     canvas.zFilter = (ns.db.floors ~= "all") and z or nil
+    maq.zFilter = canvas.zFilter
     if ns.db.trail ~= false then
       if not lastTrailX or (x - lastTrailX) ^ 2 + (y - lastTrailY) ^ 2 > 9 then
-        trail[#trail + 1] = { x, y }
+        trail[#trail + 1] = { x, y, z }
         if #trail > 400 then table.remove(trail, 1) end
         lastTrailX, lastTrailY = x, y
       end
@@ -759,22 +1030,27 @@ function A.Redraw()
     mapSub:SetText(((name and name ~= "") and (name .. "  ·  ") or "") .. ns.Locator.Status())
   else
     canvas.zFilter = nil
+    maq.zFilter = nil
     if live then
       mapSub:SetText(ns.Locator.IsRunning() and ns.Locator.Status() or T("locator_off"))
     else
       mapSub:SetText(T(KIND_KEY[kindOf(canvas.map)]) .. "  ·  " .. (hereID and T("other_instance") or T("browsing")))
     end
   end
-  canvas:Layout()
-  if live and fixed then ns.ZoneLayer.Draw("paper", canvas, x, y, z) else ns.ZoneLayer.Draw("paper", canvas) end
-  ns.Bosses.Draw("paper", mapArea, canvas, canvas.frame:GetFrameLevel() + 1)
+  v:Layout()
+  -- los bordes de subzona son del plano: en la maqueta no se dibujan
+  if v ~= canvas then ns.ZoneLayer.HideAll("paper")
+  elseif live and fixed then ns.ZoneLayer.Draw("paper", canvas, x, y, z) else ns.ZoneLayer.Draw("paper", canvas) end
+  ns.Bosses.Draw("paper", mapArea, v, mapArea:GetFrameLevel() + OVER)
+  ns.QuestLoot.Draw("paper", mapArea, v, mapArea:GetFrameLevel() + OVER + 2, nil, selected)
   ns.BossList.Update(bossList, selected, pickBoss)
-  if live then ns.Allies.Draw("paper", mapArea.dots, canvas) else ns.Allies.HideAll("paper") end
+  if drawer then drawer:SetMap(selected) end
+  if live then ns.Allies.Draw("paper", mapArea.dots, v) else ns.Allies.HideAll("paper") end
 
   local n = 0
   if live and ns.db.trail ~= false then
     for i, p in ipairs(trail) do
-      local dx, dy = canvas:Project(p[1], p[2])
+      local dx, dy = v:Project(p[1], p[2], p[3])
       n = n + 1
       local d = trailDot(n)
       d:ClearAllPoints()
@@ -786,15 +1062,16 @@ function A.Redraw()
   for i = n + 1, #trailDots do trailDots[i]:Hide() end
 
   if live and fixed then
-    local dx, dy = canvas:Project(x, y)
+    local dx, dy = v:Project(x, y, z)
     marker:ClearAllPoints()
     marker:SetPoint("CENTER", mapArea, "CENTER", dx, -dy)
-    arrow:SetRotation(heading or 0)
+    -- en la maqueta el mapa está girado: la flecha gira con él
+    arrow:SetRotation((heading or 0) - (v == maq and maq.yaw or 0))
     marker:Show()
   else
     marker:Hide()
   end
-  updateScaleBar()
+  if v == canvas then updateScaleBar() end
 end
 
 -- vuelve a pintar el listado (instancia actual) y la vista abierta
@@ -817,6 +1094,7 @@ function A.Select(id)
     viewer:Hide()
     gallery.root:Show()
     canvas:SetMap(nil)
+    if maq then maq:SetMap(nil) end
     A.Refresh()
     return
   end
@@ -825,10 +1103,12 @@ function A.Select(id)
   if selected ~= id then
     selected = id
     canvas:SetMap(map)
+    if is3D() then maq:SetMap(map); maq:SetView(ns.Maqueta.DEFAULT_YAW, ns.Maqueta.DEFAULT_PITCH) end
     wipe(trail); lastTrailX = nil
     follow = true
     fitMap()
     if hereID == id then canvas.scale = math.max(canvas.scale, 2.2) end
+    if is3D() then maq:Fit() end
   end
   mapTitle:SetText(ns.MapName(map))
   A.Refresh()
@@ -858,6 +1138,18 @@ function A.ShowIndex()
   ns.Options.Open("atlas")
   A.Select(nil)
 end
+
+-- vista 3D (maqueta) o plano; se guarda en db.atlas3d
+function A.Set3D(on)
+  ns.db.atlas3d = on and true or false
+  if not built then return end
+  if not on and maq then maq:SetMap(nil) end   -- libera las texturas de la maqueta
+  dragging = nil
+  updateFooter()
+  A.Redraw()
+end
+function A.Is3D() return is3D() end
+function A.Maqueta() return maq end
 
 function A.IsShown()
   return built and ns.Options.CurrentTab() == "atlas" or false

@@ -9,7 +9,8 @@
 -- se desliza 0,15 s y el punto bajo el ratón (o el centro) se queda quieto.
 --
 -- La primera pestaña es el atlas (Atlas.lua): listado de instancias con miniaturas, galería y
--- el mapa de cada una. El fondo es Media/Background.tga (tools/make_background.py).
+-- el mapa de cada una. El fondo es el de las colecciones de Forever (collections-background-c60);
+-- sin los atlas de Forever, Media/Background.tga (tools/make_background.py).
 --
 -- Se abre con el icono del minimapa, con /dmaps opciones, con el engranaje del mapa M, desde el
 -- compartimento de addons y desde Opciones > AddOns > Dungeon Maps.
@@ -22,9 +23,21 @@ ns.Options = O
 
 local ART = "Interface\\AddOns\\DungeonMaps\\Media\\Rune"
 local BACKGROUND = "Interface\\AddOns\\DungeonMaps\\Media\\Background"
-local LOGO = "Interface\\AddOns\\DungeonMaps\\Media\\IconTitled"
+local LOGO = "Interface\\AddOns\\DungeonMaps\\Media\\Logo"   -- 512x256: aro, mapa, brújula y cinta
 local ICON = "Interface\\AddOns\\DungeonMaps\\Media\\Icon"
-local WIDTH, HEIGHT = 1080, 700
+local WIDTH, HEIGHT = 1220, 720
+local SIDE_W = 214     -- barra lateral con el logo y las pestañas
+local TOP_H = 30       -- barra de título del marco metálico
+local CONTENT_TOP = 78 -- donde empiezan las páginas (bajo su título)
+-- icono de cada pestaña: atlas del cliente o archivo de Interface\Icons
+local TAB_ICON = {
+  atlas = { atlas = "dungeon" },
+  general = { file = "Interface\\Icons\\INV_Misc_Gear_01" },
+  worldmap = { file = "Interface\\Icons\\INV_Misc_Map_01" },
+  minimap = { file = "Interface\\Icons\\INV_Misc_Spyglass_03" },
+  locator = { file = "Interface\\Icons\\Ability_Hunter_Pathfinding" },
+  about = { file = "Interface\\Icons\\INV_Misc_Book_09" },
+}
 local AMBER = { 0.95, 0.78, 0.40 }
 local INK = { 0.91, 0.87, 0.80 }
 local INK_SOFT = { 0.63, 0.59, 0.53 }
@@ -47,6 +60,11 @@ local function apply(key)
   elseif key == "locate" then ns.Refresh()
   elseif key == "bosses" then ns.WorldMapLayer.RefreshLabels()
   elseif key == "minimapButton" then ns.MinimapButton.Refresh()
+  elseif key == "arrowScale" then ns.ApplyArrowScale()
+  elseif key == "highContrast" then O.ApplyContrast()
+  elseif key == "questTracker" or key == "extraClass" then
+    if ns.QuestLoot and ns.QuestLoot.Refresh then ns.QuestLoot.Refresh() end
+    if ns.QuestTracker and ns.QuestTracker.Refresh then ns.QuestTracker.Refresh() end
   end
   if ns.Atlas.IsShown() then ns.Atlas.Redraw() end
 end
@@ -129,23 +147,107 @@ local function threeSlice(f, x, cap, capD, layer)
 end
 
 ---------------------------------------------------------------------------
+-- Piezas de Forever para los controles (Data/ForeverArt.lua)
+---------------------------------------------------------------------------
+local function hasArt(...)
+  for i = 1, select("#", ...) do
+    if not (ns.ForeverArt and ns.ForeverArt[select(i, ...)]) then return false end
+  end
+  return true
+end
+
+-- placa de tres piezas de un atlas de Forever: extremos de capL y capR (fracción del ancho de la
+-- pieza) a su proporción, el centro estirado. Devuelve paint(nombre) para cambiar de estado.
+local function foreverThree(f, capL, capR, ratio, layer)
+  local L = f:CreateTexture(nil, layer or "BACKGROUND")
+  local M = f:CreateTexture(nil, layer or "BACKGROUND")
+  local R = f:CreateTexture(nil, layer or "BACKGROUND")
+  local h = f:GetHeight() or 30
+  L:SetPoint("TOPLEFT"); L:SetPoint("BOTTOMLEFT"); L:SetWidth(math.floor(h * ratio * capL + 0.5))
+  R:SetPoint("TOPRIGHT"); R:SetPoint("BOTTOMRIGHT"); R:SetWidth(math.floor(h * ratio * capR + 0.5))
+  M:SetPoint("TOPLEFT", L, "TOPRIGHT"); M:SetPoint("BOTTOMRIGHT", R, "BOTTOMLEFT")
+  return function(name)
+    ns.SetForeverArtPart(L, name, 0, 0, capL, 1)
+    ns.SetForeverArtPart(M, name, capL, 0, 1 - capR, 1)
+    ns.SetForeverArtPart(R, name, 1 - capR, 0, 1, 1)
+  end
+end
+
+-- marco de nueve piezas de un atlas de Forever: esquinas de frac (del lado de la pieza) y px en pantalla
+local function foreverNine(f, name, frac, px, layer)
+  local function part(x0, y0, x1, y1)
+    local t = f:CreateTexture(nil, layer or "BACKGROUND")
+    ns.SetForeverArtPart(t, name, x0, y0, x1, y1)
+    return t
+  end
+  local a, b = frac, 1 - frac
+  local tl = part(0, 0, a, a); tl:SetSize(px, px); tl:SetPoint("TOPLEFT")
+  local tr = part(b, 0, 1, a); tr:SetSize(px, px); tr:SetPoint("TOPRIGHT")
+  local bl = part(0, b, a, 1); bl:SetSize(px, px); bl:SetPoint("BOTTOMLEFT")
+  local br = part(b, b, 1, 1); br:SetSize(px, px); br:SetPoint("BOTTOMRIGHT")
+  local function span(t, p, pp, q, qp) t:SetPoint("TOPLEFT", p, pp); t:SetPoint("BOTTOMRIGHT", q, qp) end
+  span(part(a, 0, b, a), tl, "TOPRIGHT", tr, "BOTTOMLEFT")
+  span(part(a, b, b, 1), bl, "TOPRIGHT", br, "BOTTOMLEFT")
+  span(part(0, a, a, b), tl, "BOTTOMLEFT", bl, "TOPRIGHT")
+  span(part(b, a, 1, b), tr, "BOTTOMLEFT", br, "TOPRIGHT")
+  span(part(a, a, b, b), tl, "BOTTOMRIGHT", br, "TOPLEFT")
+end
+
+local CHECK_ART = { "profession-checkbox-c60", "talents-checkmark-c60" }
+local SLIDER_ART = { "minimal_sliderbar_left-c60", "_minimal_sliderbar_middle-c60", "minimal_sliderbar_right-c60",
+  "minimal_sliderbar_button-c60" }
+local DROP_ART = { normal = "common-dropdown-b-button-c60", hover = "common-dropdown-b-button-hover-c60",
+  open = "common-dropdown-b-button-open-c60", bg = "common-dropdown-bg-c60" }
+local BUTTON_ART = { normal = "common-button-tertiary-normal-c60", hover = "common-button-tertiary-hover-c60",
+  pressed = "common-button-tertiary-pressed-c60" }
+local GOLD = { 1, 0.82, 0 }
+
+-- raya bajo un título: la barra de bronce con rombos de Forever (o la de antes)
+local function sectionRule(parent, h)
+  if hasArt("bank-divider-c60") then
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetHeight(h)
+    local paint = foreverThree(f, 0.04, 0.04, 432 / 16, "ARTWORK")
+    paint("bank-divider-c60")
+    return f
+  end
+  local t = art(parent, "ARTWORK", 128, 176, 128, 16)
+  t:SetHeight(12)
+  return t
+end
+
+---------------------------------------------------------------------------
 -- Controles
 ---------------------------------------------------------------------------
 -- casilla en rombo con su texto
 local function check(parent, text, tip, get, set, key, width)
   local b = CreateFrame("Button", nil, parent)
   b:SetSize(width or 300, 28)
+  -- casilla de Forever con su marca dorada (o el rombo de antes)
   local box = b:CreateTexture(nil, "ARTWORK")
-  box:SetSize(26, 26)
-  box:SetPoint("LEFT", -2, 0)
+  local mark = b:CreateTexture(nil, "OVERLAY")
+  local forever = hasArt(CHECK_ART[1], CHECK_ART[2])
+  if forever then
+    box:SetSize(24, 24)
+    box:SetPoint("LEFT", 0, 0)
+    ns.SetForeverArt(box, CHECK_ART[1])
+    mark:SetSize(22, 17)
+    mark:SetPoint("CENTER", box, "CENTER", 2, 2)
+    ns.SetForeverArt(mark, CHECK_ART[2])
+  else
+    box:SetSize(26, 26)
+    box:SetPoint("LEFT", -2, 0)
+    mark:Hide()
+  end
   local fs = label(b, 14, INK)
-  fs:SetPoint("LEFT", box, "RIGHT", 6, 0)
+  fs:SetPoint("LEFT", box, "RIGHT", forever and 8 or 6, 0)
   fs:SetPoint("RIGHT")
   fs:SetText(text)
   local hover = false
   local function paint()
     local on = get() and true or false
-    if on then cell(box, 96, 128, 32, 32) else cell(box, 64, 128, 32, 32) end
+    if forever then mark:SetShown(on)
+    elseif on then cell(box, 96, 128, 32, 32) else cell(box, 64, 128, 32, 32) end
     if hover then fs:SetTextColor(unpack(AMBER))
     elseif on then fs:SetTextColor(unpack(INK))
     else fs:SetTextColor(unpack(INK_SOFT)) end
@@ -171,14 +273,39 @@ local function slider(parent, width, lo, hi, step, onSet)
   local s = CreateFrame("Slider", nil, parent)
   s:SetOrientation("HORIZONTAL")
   s:SetSize(width, 16)
-  local track = art(s, "BACKGROUND", 128, 96, 128, 16)
-  track:SetAllPoints()
-  local fill = art(s, "BORDER", 128, 112, 128, 16)
-  fill:SetPoint("TOPLEFT")
-  fill:SetPoint("BOTTOMLEFT")
-  local knob = s:CreateTexture(nil, "OVERLAY")
-  cell(knob, 64, 160, 32, 32)
-  knob:SetSize(22, 22)
+  local forever = hasArt(unpack(SLIDER_ART))
+  local fill, knob
+  if forever then
+    -- ranura fina de Forever (extremos y centro), un hilo dorado dentro y su botón
+    local l = s:CreateTexture(nil, "BACKGROUND")
+    ns.SetForeverArt(l, SLIDER_ART[1])
+    l:SetSize(10, 15)
+    l:SetPoint("LEFT", 0, 0)
+    local r = s:CreateTexture(nil, "BACKGROUND")
+    ns.SetForeverArt(r, SLIDER_ART[3])
+    r:SetSize(10, 15)
+    r:SetPoint("RIGHT", 0, 0)
+    local m = s:CreateTexture(nil, "BACKGROUND")
+    ns.SetForeverArt(m, SLIDER_ART[2])
+    m:SetPoint("TOPLEFT", l, "TOPRIGHT")
+    m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
+    fill = s:CreateTexture(nil, "BORDER")
+    fill:SetColorTexture(GOLD[1], GOLD[2] * 0.85, 0.15, 0.6)
+    fill:SetHeight(3)
+    fill:SetPoint("LEFT", 5, 0)
+    knob = s:CreateTexture(nil, "OVERLAY")
+    ns.SetForeverArt(knob, SLIDER_ART[4])
+    knob:SetSize(20, 19)
+  else
+    local track = art(s, "BACKGROUND", 128, 96, 128, 16)
+    track:SetAllPoints()
+    fill = art(s, "BORDER", 128, 112, 128, 16)
+    fill:SetPoint("TOPLEFT")
+    fill:SetPoint("BOTTOMLEFT")
+    knob = s:CreateTexture(nil, "OVERLAY")
+    cell(knob, 64, 160, 32, 32)
+    knob:SetSize(22, 22)
+  end
   s:SetThumbTexture(knob)
   s:SetMinMaxValues(lo, hi)
   s:SetValueStep(step)
@@ -186,8 +313,12 @@ local function slider(parent, width, lo, hi, step, onSet)
   s:EnableMouseWheel(true)
   function s.Paint(v)
     local k = math.max(0, math.min(1, ((v or lo) - lo) / (hi - lo)))
-    fill:SetWidth(math.max(1, width * k))
-    fill:SetTexCoord(0.5, 0.5 + 0.5 * math.max(k, 0.01), 112 / 256, 128 / 256)
+    if forever then
+      fill:SetWidth(math.max(1, (width - 10) * k))
+    else
+      fill:SetWidth(math.max(1, width * k))
+      fill:SetTexCoord(0.5, 0.5 + 0.5 * math.max(k, 0.01), 112 / 256, 128 / 256)
+    end
   end
   s:SetScript("OnMouseWheel", function(self, delta)
     local v = (self:GetValue() or lo) + (delta > 0 and step or -step)
@@ -236,16 +367,38 @@ end
 local function button(parent, text, onClick, width)
   local b = CreateFrame("Button", nil, parent)
   b:SetSize(width or 180, 32)
-  local plate = threeSlice(b, 128, 12, 10)
-  plate.Row(192)
-  local fs = label(b, 14, INK)
+  -- botón de Forever (oscuro con canto dorado); sin sus piezas, la placa de piedra de antes
+  local forever = hasArt(BUTTON_ART.normal, BUTTON_ART.hover, BUTTON_ART.pressed)
+  local plate, paintArt
+  if forever then
+    paintArt = foreverThree(b, 0.34, 0.34, 46 / 34)
+    paintArt(BUTTON_ART.normal)
+  else
+    plate = threeSlice(b, 128, 12, 10)
+    plate.Row(192)
+  end
+  local base = forever and GOLD or INK
+  local fs = label(b, 14, base)
   fs:SetPoint("CENTER")
   fs:SetText(text)
   if not width then b:SetWidth(math.max(160, (fs:GetStringWidth() or 100) + 40)) end
-  b:SetScript("OnEnter", function() plate.Row(224); fs:SetTextColor(unpack(AMBER)) end)
-  b:SetScript("OnLeave", function() plate.Row(192); fs:SetTextColor(unpack(INK)) end)
-  b:SetScript("OnMouseDown", function() fs:SetPoint("CENTER", 1, -1) end)
-  b:SetScript("OnMouseUp", function() fs:SetPoint("CENTER", 0, 0) end)
+  local function over() return b.IsMouseOver and b:IsMouseOver() end
+  b:SetScript("OnEnter", function()
+    if forever then paintArt(BUTTON_ART.hover); fs:SetTextColor(1, 1, 1)
+    else plate.Row(224); fs:SetTextColor(unpack(AMBER)) end
+  end)
+  b:SetScript("OnLeave", function()
+    if forever then paintArt(BUTTON_ART.normal) else plate.Row(192) end
+    fs:SetTextColor(unpack(base))
+  end)
+  b:SetScript("OnMouseDown", function()
+    if forever then paintArt(BUTTON_ART.pressed) end
+    fs:SetPoint("CENTER", 1, -1)
+  end)
+  b:SetScript("OnMouseUp", function()
+    if forever then paintArt(over() and BUTTON_ART.hover or BUTTON_ART.normal) end
+    fs:SetPoint("CENTER", 0, 0)
+  end)
   b:SetScript("OnClick", function() click(); onClick() end)
   b.textLabel = fs
   return b
@@ -328,29 +481,42 @@ end
 local function dropdown(parent, width, items, get, set)
   local b = CreateFrame("Button", nil, parent)
   b:SetSize(width, 32)
-  local plate = threeSlice(b, 0, 12, 10)
-  plate.Row(192)
+  -- desplegable de Forever (con su flecha dorada); sin sus piezas, la placa de antes
+  local forever = hasArt(DROP_ART.normal, DROP_ART.hover, DROP_ART.open, DROP_ART.bg)
+  local plate, paintArt
+  if forever then
+    paintArt = foreverThree(b, 0.1, 0.3, 97 / 26)
+    paintArt(DROP_ART.normal)
+  else
+    plate = threeSlice(b, 0, 12, 10)
+    plate.Row(192)
+  end
   local fs = label(b, 14, INK)
   fs:SetPoint("LEFT", 12, 0)
   fs:SetPoint("RIGHT", -30, 0)
   local knob = art(b, "OVERLAY", 64, 160, 32, 32)
   knob:SetSize(18, 18)
   knob:SetPoint("RIGHT", -8, 0)
+  knob:SetShown(not forever)
   local list = CreateFrame("Frame", nil, b)
   list:SetFrameStrata("FULLSCREEN_DIALOG")
   list:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 0, -2)
   list:SetWidth(width)
   list:EnableMouse(true)
-  local back = list:CreateTexture(nil, "BACKGROUND")
-  back:SetAllPoints()
-  back:SetColorTexture(0.05, 0.04, 0.035, 0.97)
-  local edges = {}
-  for i, pts in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
-    local e = list:CreateTexture(nil, "BORDER")
-    e:SetColorTexture(0.54, 0.42, 0.18, 0.95)
-    e:SetPoint(pts[1]); e:SetPoint(pts[2])
-    if i <= 2 then e:SetHeight(1) else e:SetWidth(1) end
-    edges[i] = e
+  if forever then
+    foreverNine(list, DROP_ART.bg, 0.2, 14)
+    list:SetScript("OnShow", function() paintArt(DROP_ART.open) end)
+    list:SetScript("OnHide", function() paintArt(DROP_ART.normal) end)
+  else
+    local back = list:CreateTexture(nil, "BACKGROUND")
+    back:SetAllPoints()
+    back:SetColorTexture(0.05, 0.04, 0.035, 0.97)
+    for i, pts in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+      local e = list:CreateTexture(nil, "BORDER")
+      e:SetColorTexture(0.54, 0.42, 0.18, 0.95)
+      e:SetPoint(pts[1]); e:SetPoint(pts[2])
+      if i <= 2 then e:SetHeight(1) else e:SetWidth(1) end
+    end
   end
   local function textOf(v)
     for _, it in ipairs(items) do if it[1] == v then return it[2], it[3] end end
@@ -384,8 +550,16 @@ local function dropdown(parent, width, items, get, set)
   end
   list:SetHeight(#items * ROW + 8)
   list:Hide()
-  b:SetScript("OnEnter", function() plate.Row(192); fs:SetTextColor(unpack(AMBER)) end)
-  b:SetScript("OnLeave", function() fs:SetTextColor(unpack(INK)) end)
+  b:SetScript("OnEnter", function()
+    if forever then
+      if not list:IsShown() then paintArt(DROP_ART.hover) end
+    else plate.Row(192) end
+    fs:SetTextColor(unpack(AMBER))
+  end)
+  b:SetScript("OnLeave", function()
+    if forever and not list:IsShown() then paintArt(DROP_ART.normal) end
+    fs:SetTextColor(unpack(INK))
+  end)
   b:SetScript("OnClick", function()
     click()
     if list:IsShown() then list:Hide() return end
@@ -427,8 +601,93 @@ local function linkBox(parent, url, width)
   return box
 end
 
+-- Pieza de atlas del cliente de Forever; devuelve false si esta versión no la tiene
+-- pieza de Forever: de las hojas del addon (Data/ForeverArt.lua); si no está, el atlas del juego
+local function useAtlas(t, name)
+  if ns.SetForeverArt(t, name) then return true end
+  if not (t and t.SetAtlas) then return false end
+  if C_Texture and C_Texture.GetAtlasInfo and not C_Texture.GetAtlasInfo(name) then return false end
+  return pcall(t.SetAtlas, t, name, false) and true or false
+end
+
+-- Marco metálico de las ventanas de Forever (ui-frame-metal-*-c60, a media escala), un poco por
+-- fuera de la ventana como en el juego. Devuelve false si falta alguna pieza.
+local METAL = {
+  { "ui-frame-metal-cornertopleft-c60-2x", 95, 95, "TOPLEFT" },
+  { "ui-frame-metal-cornertopright-c60-2x", 95, 95, "TOPRIGHT" },
+  { "ui-frame-metal-cornerbottomleft-c60-2x", 95, 100, "BOTTOMLEFT" },
+  { "ui-frame-metal-cornerbottomright-c60-2x", 95, 100, "BOTTOMRIGHT" },
+}
+local function metalFrame(f)
+  if not (ns.ForeverArtInfo(METAL[1][1]) or (C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(METAL[1][1]))) then
+    return false
+  end
+  local holder = CreateFrame("Frame", nil, f)
+  holder:SetPoint("TOPLEFT", -8, 8)
+  holder:SetPoint("BOTTOMRIGHT", 8, -8)
+  holder:SetFrameLevel(f:GetFrameLevel() + 20)
+  local c = {}
+  for i, p in ipairs(METAL) do
+    local t = holder:CreateTexture(nil, "BORDER")
+    if not useAtlas(t, p[1]) then return false end
+    t:SetSize(p[2], p[3])
+    t:SetPoint(p[4])
+    c[i] = t
+  end
+  local function edge(name, a, pa, b, pb, horiz)
+    local t = holder:CreateTexture(nil, "BORDER")
+    if not useAtlas(t, name) then return end
+    t:SetPoint("TOPLEFT", a, pa)
+    t:SetPoint("BOTTOMRIGHT", b, pb)
+    if not (ns.ForeverArt and ns.ForeverArt[name]) then   -- el atlas del juego se repite; la hoja, se estira
+      if horiz then t:SetHorizTile(true) else t:SetVertTile(true) end
+    end
+  end
+  edge("_ui-frame-metal-edgetop-c60-2x", c[1], "TOPRIGHT", c[2], "BOTTOMLEFT", true)
+  edge("_ui-frame-metal-edgebottom-c60-2x", c[3], "TOPRIGHT", c[4], "BOTTOMLEFT", true)
+  edge("!ui-frame-metal-edgeleft-c60-2x", c[1], "BOTTOMLEFT", c[3], "TOPRIGHT", false)
+  edge("!ui-frame-metal-edgeright-c60-2x", c[2], "BOTTOMLEFT", c[4], "TOPRIGHT", false)
+  f.metal = holder
+  return true
+end
+
+-- Fondo de Forever (el de las colecciones, recortado al ancho de la ventana sin deformarlo), velo
+-- para el contraste y el marco metálico; sin esas piezas, el basalto pintado de antes.
+local BACKDROP = "collections-background-c60"
+local function dressForever(f)
+  local bg = f:CreateTexture(nil, "BACKGROUND", nil, -2)
+  bg:SetPoint("TOPLEFT", 2, -2)
+  bg:SetPoint("BOTTOMRIGHT", -2, 2)
+  if not useAtlas(bg, BACKDROP) then return false end
+  local info = ns.ForeverArtInfo(BACKDROP) or (C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(BACKDROP))
+  if info and info.width and info.height and info.width > 0 and info.height > 0 then
+    local l, r, t, b = info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord
+    local fw, fh = f:GetWidth(), f:GetHeight()
+    if not (fw and fh and fw > 8 and fh > 8) then fw, fh = WIDTH, HEIGHT end
+    local want = (fw - 4) / (fh - 4)
+    local have = info.width / info.height
+    if want > have then          -- ventana más ancha: se recorta arriba y abajo
+      local k = (1 - have / want) / 2 * (b - t)
+      t, b = t + k, b - k
+    else                         -- más alta: se recorta a los lados
+      local k = (1 - want / have) / 2 * (r - l)
+      l, r = l + k, r - k
+    end
+    bg:SetTexCoord(l, r, t, b)
+  end
+  -- velo: más fuerte con alto contraste (Accesibilidad)
+  local veil = f:CreateTexture(nil, "BACKGROUND", nil, -1)
+  veil:SetAllPoints(bg)
+  veil:SetColorTexture(0, 0, 0, 1)
+  f.veil = veil
+  veil:SetAlpha(ns.db.highContrast and 0.62 or 0.22)
+  if not metalFrame(f) then return false end
+  return true
+end
+
 -- Fondo pintado (basalto con vetas de ámbar), velo satinado y marco de bronce encima
-local function dress(f)
+local function dress(f, forever)
+  if forever and dressForever(f) then return end
   local bg = f:CreateTexture(nil, "BACKGROUND", nil, -1)
   bg:SetTexture(BACKGROUND)
   bg:SetPoint("TOPLEFT", 6, -6)
@@ -460,9 +719,9 @@ local function column(page, x, width)
     local fs = label(page, 18, AMBER, ns.FONT_TITLE)
     fs:SetPoint("TOPLEFT", page, "TOPLEFT", x, -self.y)
     fs:SetText(text)
-    local rule = art(page, "ARTWORK", 128, 176, 128, 16)
-    rule:SetSize(width, 12)
-    rule:SetPoint("TOPLEFT", fs, "BOTTOMLEFT", -4, -1)
+    local rule = sectionRule(page, 10)
+    rule:SetWidth(width)
+    rule:SetPoint("TOPLEFT", fs, "BOTTOMLEFT", -4, -3)
     self.y = self.y + 38
   end
   function col:Check(text, tip, get, set, key) return place(check(page, text, tip, get, set, key, width), 28) end
@@ -507,7 +766,7 @@ end
 
 -- piezas compartidas con el atlas y la bienvenida
 ns.UI = { ART = ART, AMBER = AMBER, INK = INK, INK_SOFT = INK_SOFT, cell = cell, art = art, label = label,
-  dress = dress, column = column, ICON = ICON,
+  dress = function(f) return dress(f, true) end, column = column, ICON = ICON,
   tooltip = tooltip, threeSlice = threeSlice, button = button, click = click }
 
 ---------------------------------------------------------------------------
@@ -517,6 +776,29 @@ local db = function() return ns.db end
 local function mmButtonDB()
   ns.db.minimapButton = ns.db.minimapButton or {}
   return ns.db.minimapButton
+end
+
+-- Flecha del jugador: desplegable con una muestra al lado que gira despacio
+local function arrowPicker(page, R)
+  R:Header(T("arrow_title"))
+  local styles = {}
+  for _, s in ipairs(ns.ARROW_STYLES) do styles[#styles + 1] = { s.id, T("arrow_" .. s.id) } end
+  local add = R:Dropdown(styles, function() return db().arrowStyle or ns.DEFAULT_ARROW_STYLE end,
+    function(v) ns.SetArrowStyle(v) end)
+  tooltip(add, T("arrow_title"), T("arrow_tip"))
+  local sample = CreateFrame("Frame", nil, page)
+  sample:SetSize(40, 40)
+  sample:SetPoint("LEFT", add, "RIGHT", 18, 0)
+  local spin = ns.NewPlayerArrow(sample, "map", 34)
+  local angle = 0
+  sample:SetScript("OnUpdate", function(_, elapsed)
+    if ns.db.reduceMotion then angle = 0 else angle = (angle + (elapsed or 0) * 0.8) % (2 * math.pi) end
+    spin:SetRotation(angle)
+  end)
+  local pct = function(v) return ("%d %%"):format(math.floor(v * 100 + 0.5)) end
+  R:Number(T("arrow_size"), "arrowScale", 0.5, 2, 0.05, pct)
+  local smooth = R:Number(T("arrow_smooth"), "smoothing", 0.5, 2, 0.05, pct)
+  if smooth and smooth.HookScript then tooltip(smooth, T("arrow_smooth"), T("arrow_smooth_tip")) end
 end
 
 local BUILD = {}
@@ -536,6 +818,8 @@ function BUILD.general(page, L, R)
     function() return db().rares ~= false end, function(v) db().rares = v end, "rares")
   L:Check(T("opt_patrols"), T("opt_patrols_tip"),
     function() return db().patrols ~= false end, function(v) db().patrols = v end, "patrols")
+  L:Check(T("opt_boss_model"), T("opt_boss_model_tip"),
+    function() return db().bossModel ~= false end, function(v) db().bossModel = v end, "bossModel")
   L:Check(T("share_check"), T("share_note"),
     function() return db().shareBosses ~= false end, function(v) ns.Contribute.SetSharing(v) end, "shareBosses")
   L:Header(T("allies_title"))
@@ -548,10 +832,14 @@ function BUILD.general(page, L, R)
   R:Text(T("opt_subtitle"), INK)
   R:Check(T("opt_minimap_button"), T("opt_minimap_button_tip"),
     function() return not mmButtonDB().hide end, function(v) mmButtonDB().hide = not v end, "minimapButton")
-  R:Check(T("opt_trail"), nil,
+  R:Check(T("opt_trail"), T("opt_trail_tip"),
     function() return db().trail ~= false end, function(v) db().trail = v end, "trail")
-  R:Button(T("opt_open_atlas"), function() O.Open("atlas") end)
-  R:Text(T("atlas_help"))
+
+  R:Header(T("a11y_title"))
+  R:Check(T("opt_high_contrast"), T("opt_high_contrast_tip"),
+    function() return db().highContrast and true or false end, function(v) db().highContrast = v end, "highContrast")
+  R:Check(T("opt_reduce_motion"), T("opt_reduce_motion_tip"),
+    function() return db().reduceMotion and true or false end, function(v) db().reduceMotion = v end, "reduceMotion")
 
   R:Header(T("keybind_title"))
   R:KeyBind(T("keybind_label"), "DUNGEONMAPS_OPTIONS")
@@ -589,9 +877,25 @@ function BUILD.worldmap(page, L, R)
     function() return db().bosses ~= false end, function(v) db().bosses = v end, "bosses")
   L:Check(T("opt_zone_borders"), T("opt_zone_borders_tip"),
     function() return db().zoneBorders ~= false end, function(v) db().zoneBorders = v end, "zoneBorders")
+  L:Check(T("opt_quest_marks"), T("opt_quest_marks_tip"),
+    function() return db().questMarks ~= false end, function(v) db().questMarks = v end, "questMarks")
+  L:Check(T("opt_atlas3d"), T("opt_atlas3d_tip"),
+    function() return db().atlas3d and true or false end, function(v) ns.Atlas.Set3D(v) end, "atlas3d")
   local ext = L:Number(T("opt_exterior"), "exteriorAlpha", 0.1, 1, 0.05,
     function(v) return ("%d %%"):format(math.floor(v * 100 + 0.5)) end)
   if ext then tooltip(ext, T("opt_exterior"), T("opt_exterior_tip")) end
+  R:Header(T("quests_title"))
+  R:Check(T("opt_quest_tracker"), T("opt_quest_tracker_tip"),
+    function() return db().questTracker ~= false end, function(v) db().questTracker = v end, "questTracker")
+  R:Text(T("opt_extra_class"), INK)
+  local QL = ns.QuestLoot
+  local classes = { { "none", T("class_none") } }
+  for _, c in ipairs(QL and QL.CLASSES or {}) do classes[#classes + 1] = { c, QL.ClassName(c) } end
+  local dd = R:Dropdown(classes, function() return db().extraClass or "none" end, function(v)
+    db().extraClass = v ~= "none" and v or nil
+    apply("extraClass")
+  end)
+  tooltip(dd, T("opt_extra_class"), T("opt_extra_class_tip"))
   R:Header(T("hint_title"))
   R:Text(T("worldmap_help"))
 end
@@ -600,11 +904,12 @@ function BUILD.minimap(page, L, R)
   L:Header(T("tab_minimap"))
   L:Check(T("opt_minimap"), T("opt_minimap_tip"),
     function() return db().minimap ~= false end, function(v) db().minimap = v end, "minimap")
-  L:Check(T("opt_minilabel"), nil,
+  L:Check(T("opt_minilabel"), T("opt_minilabel_tip"),
     function() return db().miniLabel and true or false end, function(v) db().miniLabel = v end, "miniLabel")
   L:Number(T("opt_minialpha"), "miniAlpha", 0.3, 1, 0.05, "%.2f")
   L:Check(T("opt_zone_borders"), T("opt_zone_borders_tip"),
     function() return db().zoneBorders ~= false end, function(v) db().zoneBorders = v end, "zoneBorders")
+  arrowPicker(page, R)
   R:Header(T("opt_minimap_button"))
   R:Check(T("opt_minimap_button"), T("opt_minimap_button_tip"),
     function() return not mmButtonDB().hide end, function(v) mmButtonDB().hide = not v end, "minimapButton")
@@ -667,6 +972,13 @@ local function selectTab(id)
   for tid, page in pairs(pages) do page:SetShown(tid == id) end
   for _, tab in pairs(tabs) do tab.Paint() end
   for _, c in ipairs(controls) do c.refresh() end
+  if frame and frame.heading then frame.heading:SetText(T("tab_" .. id)) end
+end
+
+-- Accesibilidad: alto contraste oscurece el fondo bajo el texto
+function O.ApplyContrast()
+  if frame and frame.veil then frame.veil:SetAlpha(ns.db.highContrast and 0.62 or 0.22) end
+  if ns.QuestTracker and ns.QuestTracker.Refresh then ns.QuestTracker.Refresh() end
 end
 
 ---------------------------------------------------------------------------
@@ -726,7 +1038,7 @@ function O.SetScale(user, animate, px, py)
   local cx, cy = f:GetCenter()
   local sx, sy = cx and cx * from, cy and cy * from
   if glider then glider:SetScript("OnUpdate", nil) end
-  if not animate or math.abs(from - target) < 0.0005 then
+  if not animate or ns.db.reduceMotion or math.abs(from - target) < 0.0005 then
     placeAtScale(f, target, scaledCenter(sx, sy, from, target, px, py))
     if sx then savePosition(f) end
     return
@@ -750,7 +1062,7 @@ end
 local function buildScaleControl(f)
   local minP, maxP, stepP = SCALE_MIN * 100, SCALE_MAX * 100, SCALE_STEP * 100
   local caption = label(f, 12, INK_SOFT)
-  caption:SetPoint("BOTTOMLEFT", 30, 26)
+  caption:SetPoint("BOTTOMLEFT", SIDE_W + 30, 26)
   caption:SetText(T("window_scale"))
 
   local value = CreateFrame("EditBox", nil, f)
@@ -826,19 +1138,45 @@ end
 ---------------------------------------------------------------------------
 -- Ventana
 ---------------------------------------------------------------------------
+-- pestaña de la barra lateral: pestaña de Forever (common-sidetab-c60, con el fondo oscuro), el
+-- icono encima y, sobre él, el brillo de pasar el ratón o el aro dorado de la abierta; el nombre al
+-- lado y la franja de selección de las opciones del juego
+local TAB_H, TAB_FRAME_W, TAB_FRAME_H, TAB_ICON_SIZE = 52, 46, 50, 34
 local function buildTab(parent, id)
   local b = CreateFrame("Button", nil, parent)
-  b:SetHeight(30)
-  local plate = threeSlice(b, 128, 12, 10)
-  local fs = label(b, 14, INK_SOFT)
-  fs:SetPoint("CENTER")
+  b:SetSize(SIDE_W - 24, TAB_H)
+  local bar = b:CreateTexture(nil, "BACKGROUND")
+  bar:SetPoint("TOPLEFT", 0, -1)
+  bar:SetPoint("BOTTOMRIGHT", 0, 1)
+  if not useAtlas(bar, "options_list_hover-c60") then bar:SetColorTexture(0.95, 0.78, 0.4, 0.16) end
+  local base = b:CreateTexture(nil, "ARTWORK", nil, 0)
+  base:SetSize(TAB_FRAME_W, TAB_FRAME_H)
+  base:SetPoint("LEFT", 4, 0)
+  if not useAtlas(base, "common-sidetab-c60") then base:SetColorTexture(0, 0, 0, 0.35) end
+  local frameTex = b:CreateTexture(nil, "ARTWORK", nil, 2)
+  frameTex:SetAllPoints(base)
+  local icon = b:CreateTexture(nil, "ARTWORK", nil, 1)
+  icon:SetSize(TAB_ICON_SIZE, TAB_ICON_SIZE)
+  icon:SetPoint("CENTER", base, "CENTER", -1, 0)
+  local spec = TAB_ICON[id] or {}
+  if not (spec.atlas and useAtlas(icon, spec.atlas)) then
+    icon:SetTexture(spec.file or ICON)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  end
+  local fs = label(b, 15, INK_SOFT)
+  fs:SetPoint("LEFT", base, "RIGHT", 10, 0)
+  fs:SetPoint("RIGHT", -4, 0)
   fs:SetText(T("tab_" .. id))
-  b:SetWidth(math.max(96, (fs:GetStringWidth() or 60) + 32))
   local hover = false
   function b.Paint()
     local on = current == id
-    plate.Row(on and 64 or (hover and 32 or 0))
-    fs:SetTextColor(unpack((on or hover) and AMBER or INK_SOFT))
+    bar:SetShown(on or hover)
+    bar:SetAlpha(on and 1 or 0.45)
+    local kind = on and "common-sidetab-selected-c60" or (hover and "common-sidetab-hover-c60")
+    frameTex:SetShown(kind and useAtlas(frameTex, kind) or false)
+    icon:SetDesaturated(false)
+    icon:SetVertexColor(unpack((on or hover) and { 1, 1, 1 } or { 0.72, 0.68, 0.62 }))
+    fs:SetTextColor(unpack((on or hover) and AMBER or INK))
   end
   b:SetScript("OnEnter", function() hover = true; b.Paint() end)
   b:SetScript("OnLeave", function() hover = false; b.Paint() end)
@@ -848,6 +1186,7 @@ local function buildTab(parent, id)
       selectTab(id)
     end
   end)
+  tooltip(b, T("tab_" .. id), T("tab_" .. id .. "_tip"))
   tabs[id] = b
   return b
 end
@@ -874,70 +1213,102 @@ local function build()
   f:Hide()
   if UISpecialFrames then table.insert(UISpecialFrames, "DungeonMapsWindow") end
 
-  dress(f)
+  dress(f, true)
 
-  -- logo de Dungeon Maps (brújula con portal y cinta, tools/make_addon_icon.py) en el centro,
-  -- a caballo del borde superior; las pestañas se reparten a sus lados
-  local LOGO_SIZE = 172
-  local logo = f:CreateTexture(nil, "OVERLAY", nil, 3)
+  -- barra lateral: bronce de Forever, el logo arriba y las pestañas en columna
+  local side = CreateFrame("Frame", nil, f)
+  side:SetPoint("TOPLEFT", 2, -TOP_H)
+  side:SetPoint("BOTTOMLEFT", 2, 2)
+  side:SetWidth(SIDE_W)
+  local sideBg = side:CreateTexture(nil, "BACKGROUND", nil, 1)
+  sideBg:SetAllPoints()
+  if ns.SetForeverArtPart(sideBg, "heavybronze-frame-background-c60", 0, 0, SIDE_W / 1024, (HEIGHT - TOP_H) / 1024) then
+    sideBg:SetVertexColor(0.8, 0.8, 0.8)
+  elseif useAtlas(sideBg, "heavybronze-frame-background-c60") then
+    sideBg:SetHorizTile(true)
+    sideBg:SetVertTile(true)
+    sideBg:SetVertexColor(0.8, 0.8, 0.8)
+  else
+    sideBg:SetColorTexture(0.06, 0.045, 0.035, 0.85)
+  end
+  local divider = side:CreateTexture(nil, "ARTWORK")
+  divider:SetWidth(11)
+  divider:SetPoint("TOPRIGHT", 5, -12)
+  divider:SetPoint("BOTTOMRIGHT", 5, 12)
+  if not useAtlas(divider, "common-framedivider-c60") then cell(divider, 128, 176, 128, 16) end
+  for _, c in ipairs({ { "tl", "TOPLEFT", 6, -6 }, { "bl", "BOTTOMLEFT", 6, 6 } }) do
+    local t = side:CreateTexture(nil, "ARTWORK")
+    t:SetSize(32, 32)
+    t:SetPoint(c[2], c[3], c[4])
+    if not useAtlas(t, "heavybronze-horz-cornerbracket-" .. c[1] .. "-c60") then t:Hide() end
+  end
+
+  local logo = side:CreateTexture(nil, "OVERLAY")
   logo:SetTexture(LOGO)
-  logo:SetSize(LOGO_SIZE, LOGO_SIZE)
-  logo:SetPoint("TOP", 0, 64)
+  logo:SetSize(200, 100)
+  logo:SetPoint("TOP", side, "TOP", 0, -4)
 
-  local close = CreateFrame("Button", nil, f)
-  close:SetSize(26, 26)
-  close:SetPoint("TOPRIGHT", -14, -14)
-  local closeArt = art(close, "ARTWORK", 96, 160, 32, 32)
-  closeArt:SetAllPoints()
-  close:SetScript("OnEnter", function() closeArt:SetVertexColor(1, 0.85, 0.6) end)
-  close:SetScript("OnLeave", function() closeArt:SetVertexColor(1, 1, 1) end)
-  close:SetScript("OnClick", function() f:Hide() end)
-
-  -- pestañas: la mitad a la izquierda del logo y la otra mitad a la derecha
-  local half = math.ceil(#TAB_ORDER / 2)
-  local left = CreateFrame("Frame", nil, f)
-  left:SetHeight(28)
-  left:SetPoint("TOPRIGHT", f, "TOP", -LOGO_SIZE / 2 - 8, -66)
-  local right = CreateFrame("Frame", nil, f)
-  right:SetHeight(28)
-  right:SetPoint("TOPLEFT", f, "TOP", LOGO_SIZE / 2 + 8, -66)
-  local widths, prev = { 0, 0 }, nil
-  for i, id in ipairs(TAB_ORDER) do
-    local side = i <= half and 1 or 2
-    local row = side == 1 and left or right
-    local b = buildTab(row, id)
-    if i == 1 or i == half + 1 then
-      b:SetPoint("LEFT", row, "LEFT", 0, 0)
-    else
-      b:SetPoint("LEFT", prev, "RIGHT", 4, 0)
-      widths[side] = widths[side] + 4
-    end
-    widths[side] = widths[side] + b:GetWidth()
+  local prev
+  for _, id in ipairs(TAB_ORDER) do
+    local b = buildTab(side, id)
+    if prev then b:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -2)
+    else b:SetPoint("TOPLEFT", side, "TOPLEFT", 12, -118) end
     prev = b
   end
-  left:SetWidth(widths[1])
-  right:SetWidth(widths[2])
-  local rule = art(f, "ARTWORK", 128, 176, 128, 16)
-  rule:SetHeight(12)
-  rule:SetPoint("TOPLEFT", 30, -100)
-  rule:SetPoint("TOPRIGHT", -30, -100)
 
-  -- páginas: el atlas ocupa todo; las demás, dos columnas con aire a los lados y entre ellas
-  local MARGIN, GAP = 66, 70
-  local colW = (WIDTH - 2 * MARGIN - GAP) / 2
+  -- barra de título: el nombre del addon, como las ventanas del juego
+  local title = label(f, 14, AMBER, ns.FONT_TITLE)
+  title:SetPoint("TOP", f, "TOP", SIDE_W / 2, -7)
+  title:SetJustifyH("CENTER")
+  title:SetText(ns.NAME)
+
+  local close
+  if UIPanelCloseButton or (C_Texture and C_Texture.GetAtlasInfo) then
+    local ok, b = pcall(CreateFrame, "Button", nil, f, "UIPanelCloseButton")
+    if ok then close = b end
+  end
+  if close then
+    -- dentro de la barra de título, sin pisar el marco metálico
+    close:SetSize(24, 24)
+    close:SetPoint("TOPRIGHT", -8, -3)
+    close:SetFrameLevel(f:GetFrameLevel() + 30)
+    close:SetScript("OnClick", function() f:Hide() end)
+  else
+    close = CreateFrame("Button", nil, f)
+    close:SetSize(26, 26)
+    close:SetPoint("TOPRIGHT", -14, -14)
+    local closeArt = art(close, "ARTWORK", 96, 160, 32, 32)
+    closeArt:SetAllPoints()
+    close:SetScript("OnEnter", function() closeArt:SetVertexColor(1, 0.85, 0.6) end)
+    close:SetScript("OnLeave", function() closeArt:SetVertexColor(1, 1, 1) end)
+    close:SetScript("OnClick", function() f:Hide() end)
+  end
+  tooltip(close, CLOSE or "Close")
+
+  -- título de la página abierta, encima del contenido
+  local heading = label(f, 22, AMBER, ns.FONT_TITLE)
+  heading:SetPoint("TOPLEFT", SIDE_W + 34, -TOP_H - 12)
+  f.heading = heading
+  local rule = sectionRule(f, 12)
+  rule:SetPoint("TOPLEFT", SIDE_W + 24, -CONTENT_TOP + 14)
+  rule:SetPoint("TOPRIGHT", -24, -CONTENT_TOP + 14)
+
+  -- páginas: el atlas ocupa todo el contenido; las demás, dos columnas con aire entre ellas
+  local MARGIN, GAP = 46, 56
+  local colW = (WIDTH - SIDE_W - 2 * MARGIN - GAP) / 2
   for _, id in ipairs(TAB_ORDER) do
     local page = CreateFrame("Frame", nil, f)
     page:Hide()
     if id == "atlas" then
-      page:SetPoint("TOPLEFT", 30, -122)
-      page:SetPoint("BOTTOMRIGHT", -30, 58)
+      page:SetPoint("TOPLEFT", SIDE_W + 18, -CONTENT_TOP)
+      page:SetPoint("BOTTOMRIGHT", -20, 58)
       ns.Atlas.Build(page)
     else
-      page:SetPoint("TOPLEFT", MARGIN, -136)
+      page:SetPoint("TOPLEFT", SIDE_W + MARGIN, -CONTENT_TOP - 10)
       page:SetPoint("BOTTOMRIGHT", -MARGIN, 58)
       local L, R = column(page, 0, colW), column(page, colW + GAP, colW)
       BUILD[id](page, L, R)
-      fill[id] = { math.max(L.y, R.y), HEIGHT - 136 - 58 }
+      fill[id] = { math.max(L.y, R.y), HEIGHT - CONTENT_TOP - 10 - 58 }
     end
     pages[id] = page
   end
@@ -945,8 +1316,8 @@ local function build()
   -- barra de abajo: tamaño de la ventana
   local bottom = art(f, "ARTWORK", 128, 176, 128, 16)
   bottom:SetHeight(12)
-  bottom:SetPoint("BOTTOMLEFT", 30, 46)
-  bottom:SetPoint("BOTTOMRIGHT", -30, 46)
+  bottom:SetPoint("BOTTOMLEFT", SIDE_W + 24, 46)
+  bottom:SetPoint("BOTTOMRIGHT", -24, 46)
   buildScaleControl(f)
   local hint = label(f, 11, INK_SOFT)
   hint:SetPoint("BOTTOMRIGHT", -32, 28)

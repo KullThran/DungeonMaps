@@ -1,6 +1,8 @@
 -- Dungeon Maps · Lista de jefes
--- Columna con los jefes de la instancia en orden: derrotados en gris, sin localizar atenuados
--- y marcados. Un clic en un jefe con sitio centra el mapa en él.
+-- Columna de casillas cuadradas a la izquierda del mapa, en el orden de los encuentros: el
+-- retrato de cada jefe con su número. Derrotados en gris con una marca, sin localizar
+-- atenuados con un interrogante. Nombre y estado en el tooltip; un clic en un jefe con sitio
+-- centra el mapa en él. Si no caben en una columna, siguen en otra al lado.
 
 local _, ns = ...
 local L = {}
@@ -8,7 +10,12 @@ ns.BossList = L
 
 local T = function(...) return ns.T(...) end
 local target = setmetatable({}, { __mode = "k" })   -- botón -> { x, y } del jefe
-local WIDTH, ROW = 220, 17
+local SIZE = { world = 34, paper = 32 }
+local GAP = 4
+local ICONS = "Interface\\AddOns\\DungeonMaps\\Media\\Icons"
+local DONE = "Interface\\RaidFrame\\ReadyCheck-Ready"
+local BRONZE = { 0.80, 0.60, 0.30 }
+local DIM = { 0.38, 0.35, 0.31 }
 
 local function name(m)
   return (m.lname and m.lname[ns.LOCALE]) or m.name or "?"
@@ -17,43 +24,83 @@ end
 -- parent: el área del mapa; style: "paper" (atlas) o "world" (mapa del mundo)
 function L.Attach(parent, style)
   local list = CreateFrame("Frame", nil, parent)
-  list:SetWidth(WIDTH)
-  -- en el mapa del mundo, debajo del nombre de la instancia y del estado del localizador
-  list:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, style == "world" and -54 or -6)
+  list.top = style == "world" and -54 or -8     -- en el mundo, bajo el nombre y el estado
+  list:SetPoint("TOPLEFT", parent, "TOPLEFT", 8, list.top)
   list:SetFrameLevel(parent:GetFrameLevel() + 10)
-  local bg = list:CreateTexture(nil, "BACKGROUND")
-  bg:SetAllPoints()
-  bg:SetColorTexture(0.03, 0.025, 0.02, 0.72)
-  list.title = list:CreateFontString(nil, "OVERLAY")
-  list.title:SetFont(ns.FONT_TITLE or "Fonts\\MORPHEUS.TTF", 13, "")
-  list.title:SetPoint("TOPLEFT", 8, -6)
-  list.title:SetTextColor(0.95, 0.78, 0.40)
-  list.title:SetText(T("bosses_list_title"))
-  list.style = style
+  list:SetSize(SIZE[style] or 32, 1)
+  list.parent, list.style, list.size = parent, style, SIZE[style] or 32
   list.buttons, list.rows = {}, {}
-  list:SetHeight(28)
   return list
+end
+
+local function tooltip(self)
+  local m = self.mark
+  if not (GameTooltip and m) then return end
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  GameTooltip:SetText(name(m), 1, 0.74, 0.30)
+  if m.order then GameTooltip:AddLine(T("boss_n", m.order), 0.85, 0.82, 0.75) end
+  if ns.Bosses.IsKilled(m.enc) then GameTooltip:AddLine(T("boss_defeated"), 0.6, 0.6, 0.6) end
+  if not (m.at and #m.at > 0) then GameTooltip:AddLine(T("boss_unlocated"), 0.62, 0.58, 0.52) end
+  GameTooltip:Show()
+  ns.BossModel.Show(self, m.display, "boss")
 end
 
 local function button(list, i)
   local b = list.buttons[i]
   if b then return b end
+  local s = list.size
   b = CreateFrame("Button", nil, list)
-  b:SetSize(WIDTH - 12, ROW)
-  b:SetPoint("TOPLEFT", list, "TOPLEFT", 8, -24 - (i - 1) * ROW)
-  b.text = b:CreateFontString(nil, "OVERLAY")
-  b.text:SetPoint("LEFT")
-  b.text:SetWidth(WIDTH - 14)
-  b.text:SetJustifyH("LEFT")
+  b:SetSize(s, s)
+  -- canto de bronce, fondo oscuro y el retrato dentro
+  b.edge = b:CreateTexture(nil, "BACKGROUND")
+  b.edge:SetAllPoints()
+  b.inner = b:CreateTexture(nil, "BORDER")
+  b.inner:SetPoint("TOPLEFT", 1, -1)
+  b.inner:SetPoint("BOTTOMRIGHT", -1, 1)
+  b.inner:SetColorTexture(0.04, 0.03, 0.02, 0.92)
+  b.portrait = b:CreateTexture(nil, "ARTWORK")
+  b.portrait:SetPoint("TOPLEFT", 2, -2)
+  b.portrait:SetPoint("BOTTOMRIGHT", -2, 2)
+  b.badge = b:CreateTexture(nil, "ARTWORK")             -- placa de calavera si no hay retrato
+  b.badge:SetAllPoints(b.portrait)
+  b.badge:SetTexture(ICONS)
+  b.badge:SetTexCoord(0.75, 1, 0.5, 0.75)
+  b.num = b:CreateFontString(nil, "OVERLAY")
+  b.num:SetFont(ns.FONT_TEXT or "Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
+  b.num:SetPoint("BOTTOMRIGHT", -2, 2)
+  b.num:SetTextColor(1, 0.92, 0.7)
+  b.done = b:CreateTexture(nil, "OVERLAY")
+  b.done:SetSize(13, 13)
+  b.done:SetPoint("TOPRIGHT", 1, 1)
+  b.done:SetTexture(DONE)
+  b.unknown = b:CreateFontString(nil, "OVERLAY")
+  b.unknown:SetFont(ns.FONT_TEXT or "Fonts\\FRIZQT__.TTF", 12, "OUTLINE")
+  b.unknown:SetPoint("TOPRIGHT", -3, -2)
+  b.unknown:SetTextColor(0.85, 0.80, 0.70)
+  b.unknown:SetText("?")
   local hl = b:CreateTexture(nil, "HIGHLIGHT")
   hl:SetAllPoints()
-  hl:SetColorTexture(0.95, 0.78, 0.40, 0.12)
+  hl:SetColorTexture(1, 0.85, 0.45, 0.22)
+  b:SetScript("OnEnter", tooltip)
+  b:SetScript("OnLeave", function(self)
+    if GameTooltip then GameTooltip:Hide() end
+    ns.BossModel.Hide(self)
+  end)
   b:SetScript("OnClick", function(self)
     local t = target[self]
     if t and list.onPick then list.onPick(t[1], t[2]) end
   end)
   list.buttons[i] = b
   return b
+end
+
+local function portrait(b, display)
+  if b.display == display then return b.hasPortrait end
+  b.display = display
+  b.hasPortrait = display and display > 0 and SetPortraitTextureFromCreatureDisplayID
+    and pcall(SetPortraitTextureFromCreatureDisplayID, b.portrait, display) or false
+  if b.hasPortrait then b.portrait:SetTexCoord(0.12, 0.88, 0.10, 0.86) end   -- acerca la cara
+  return b.hasPortrait
 end
 
 -- vuelve a pintar la lista del mapa; onPick(x, y) al pulsar un jefe con sitio
@@ -68,25 +115,39 @@ function L.Update(list, mapID, onPick)
   if #bosses == 0 then list:Hide() return end
   table.sort(bosses, function(a, b) return (a.order or 999) < (b.order or 999) end)
   list.onPick = onPick
+
+  -- cuántas caben en una columna con el alto del mapa
+  local s, step = list.size, list.size + GAP
+  local avail = (list.parent:GetHeight() or 0) + list.top - 8
+  local perCol = avail > step and math.floor((avail + GAP) / step) or #bosses
+  perCol = math.max(perCol, 1)
+
   for i, m in ipairs(bosses) do
     local b = button(list, i)
+    local col, row = math.floor((i - 1) / perCol), (i - 1) % perCol
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", list, "TOPLEFT", col * step, -row * step)
     local located = m.at and #m.at > 0
-    local text = ("%d. %s"):format(m.order or i, name(m))
-    if not located then text = text .. "  |cff8a8070(" .. T("boss_unlocated") .. ")|r" end
-    b.text:SetFont(ns.FONT_TEXT or "Fonts\\FRIZQT__.TTF", 11, "")
-    b.text:SetText(text)
-    if ns.Bosses.IsKilled(m.enc) then
-      b.text:SetTextColor(0.5, 0.5, 0.5)
-    elseif not located then
-      b.text:SetTextColor(0.62, 0.58, 0.52)
-    else
-      b.text:SetTextColor(0.91, 0.87, 0.80)
-    end
+    local dead = ns.Bosses.IsKilled(m.enc)
+    local has = portrait(b, m.display)
+    b.portrait:SetShown(has and true or false)
+    b.badge:SetShown(not has)
+    b.portrait:SetDesaturated(dead and true or false)
+    b.badge:SetDesaturated(dead and true or false)
+    local edge = (dead or not located) and DIM or BRONZE
+    b.edge:SetColorTexture(edge[1], edge[2], edge[3], 1)
+    b.num:SetText(m.order or i)
+    b.done:SetShown(dead and true or false)
+    b.unknown:SetShown(not dead and not located)
+    b:SetAlpha(dead and 0.6 or (not located and 0.55) or 1)
+    b.mark = m
     target[b] = located and { m.at[1][1], m.at[1][2] } or nil
     b:Show()
-    list.rows[i] = { enc = m.enc, text = text, located = located and true or false, button = b }
+    list.rows[i] = { enc = m.enc, text = ("%d. %s"):format(m.order or i, name(m)),
+      located = located and true or false, button = b }
   end
   for i = #bosses + 1, #list.buttons do list.buttons[i]:Hide() end
-  list:SetHeight(30 + #bosses * ROW)
+  local cols = math.ceil(#bosses / perCol)
+  list:SetSize(cols * step - GAP, math.min(#bosses, perCol) * step - GAP)
   list:Show()
 end

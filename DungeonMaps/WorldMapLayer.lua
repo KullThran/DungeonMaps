@@ -136,7 +136,7 @@ local function raise()
   if not overlay or not WorldMapFrame then return end
   local rank = RANK[WorldMapFrame:GetFrameStrata()] or RANK.HIGH
   local strata = STRATA[math.min(rank + 1, #STRATA)]
-  for _, f in ipairs({ overlay, rail }) do
+  for _, f in ipairs({ overlay, rail, ns.QuestTracker.frame }) do
     if f:GetFrameStrata() ~= strata then f:SetFrameStrata(strata) end
   end
   -- niveles explícitos: al cambiar el del padre, el juego iguala el de los hijos
@@ -145,8 +145,21 @@ local function raise()
   topLayer:SetFrameLevel(4)
   arrow.holder:SetFrameLevel(5)
   arrow.root:SetFrameLevel(6)
+  if ns.QuestTracker.frame then ns.QuestTracker.frame:SetFrameLevel(7) end
   rail:SetFrameLevel(8)
   for _, btn in ipairs(rail.buttons) do btn:SetFrameLevel(9) end
+  -- los controles que otros addons ponen sobre el mapa (RareScanner: su buscador y su filtro, con
+  -- WorldMapFrame:AddOverlayFrame) suben con la capa para no quedar tapados; los del juego, que se
+  -- añadieron sin mancha (issecurevariable), no se tocan
+  local extra = WorldMapFrame.overlayFrames
+  if type(extra) == "table" and issecurevariable then
+    for i, f in ipairs(extra) do
+      if type(f) == "table" and f.SetFrameStrata and not issecurevariable(extra, i) then
+        if f:GetFrameStrata() ~= strata then f:SetFrameStrata(strata) end
+        if f:GetFrameLevel() < 12 then f:SetFrameLevel(12) end
+      end
+    end
+  end
 end
 
 local function build()
@@ -164,6 +177,7 @@ local function build()
 
   canvas = ns.Canvas.New(overlay, "world")
   bossList = ns.BossList.Attach(overlay, "world")
+  ns.QuestTracker.Attach(overlay)   -- pergamino de misiones, pegado por fuera a la derecha del mapa
   canvas.frame:SetAllPoints(overlay)
 
   local top = CreateFrame("Frame", nil, overlay)
@@ -277,10 +291,12 @@ function W.OnUpdate()
   canvas:Layout()
   if fixed then ns.ZoneLayer.Draw("world", canvas, x, y, z) else ns.ZoneLayer.Draw("world", canvas) end
   ns.Bosses.Draw("world", overlay, canvas, 3)
+  ns.QuestLoot.Draw("world", overlay, canvas, 4, nil, id)
   -- lista de jefes: no hace falta rehacerla en cada fotograma
   local t = GetTime and GetTime() or 0
   if t >= listWait then
     listWait = t + 0.5
+    ns.QuestTracker.Update(id)
     ns.BossList.Update(bossList, id, function(bx, by)
       canvas.ox, canvas.oy = bx, by
       follow = false
@@ -339,6 +355,15 @@ function W.OnInstanceChanged()
 end
 
 function W.RefreshLabels() updateButtons() end
+
+-- ¿La planta tapa el mapa del juego? (el localizador no mide con los pines del juego a la vista)
+function W.Covering() return overlay and overlay:IsShown() or false end
+
+-- aparta el plano de la mazmorra para ver el mapa del juego (como el botón "mundo")
+function W.ShowWorld()
+  userHidden = true
+  W.Update()
+end
 
 -- Diagnóstico de capas (/dmaps capas): nuestro estado y los marcos bajo el cursor
 function W.Diagnose()

@@ -67,6 +67,14 @@ local function learnedFor(id)
   return L and L[id]
 end
 
+-- retrato aprendido en el juego o recibido de otros jugadores: db.portraits[mapa][enc] = { modelo, propio }
+local function shotFor(id, enc)
+  local P = ns.db and ns.db.portraits and ns.db.portraits[id]
+  local p = P and P[enc]
+  return type(p) == "table" and tonumber(p[1]) or nil
+end
+B.PortraitFor = shotFor
+
 local function build(id)
   local list = {}
   local data = ns.BossData and ns.BossData[id]
@@ -87,6 +95,7 @@ local function build(id)
         local cx, cy, cz = ns.Contribute.Consensus(id, b[1])
         if cx then m.at, m.fromPlayers = { { cx, cy, cz or 0 } }, true end
       end
+      if not m.display or m.display == 0 then m.display = shotFor(id, b[1]) end
       m.approx = m.flags % 2 == 1 and not m.learned and not m.fromPlayers
       m.unlocated = #m.at == 0
       list[#list + 1] = m
@@ -101,7 +110,7 @@ local function build(id)
     if not have[enc] and type(l) == "table" and l[1] and l[2] then
       local portraits = data and data.portraits
       list[#list + 1] = { kind = "boss", enc = enc, name = l[4] or "?", at = { { l[1], l[2], l[3] or 0 } }, learned = true,
-        display = (portraits and portraits[enc]) or l[5] }
+        display = (portraits and portraits[enc]) or l[5] or shotFor(id, enc) }
     end
   end
   cache[id] = list
@@ -186,22 +195,60 @@ end
 
 -- modelo del boss del encuentro (boss1), para su retrato: un PlayerModel oculto lo lee
 local probe
-local function bossDisplay()
-  if not (UnitExists and Call(UnitExists, "boss1")) then return nil end
+local function bossDisplay(unit)
+  unit = unit or "boss1"
+  if not (UnitExists and Call(UnitExists, unit)) then return nil end
   if not probe then
-    local ok, m = pcall(CreateFrame, "PlayerModel")
+    local ok, m = pcall(CreateFrame, "PlayerModel", nil, UIParent)
     if not ok or not m then return nil end
     probe = m
-    probe:Hide()
+    -- visible pero invisible: algunos clientes no cargan el modelo en un marco oculto
+    probe:SetSize(1, 1)
+    probe:SetPoint("TOPLEFT", UIParent, "BOTTOMRIGHT", 50, -50)
+    probe:SetAlpha(0)
+    probe:Show()
   end
-  pcall(probe.SetUnit, probe, "boss1")
+  pcall(probe.SetUnit, probe, unit)
   local d = Call(probe.GetDisplayInfo, probe)
   return tonumber(d)
+end
+
+-- guarda el retrato de un boss que los datos traen sin él, y lo comparte con los demás
+local function learnPortrait(id, m, display)
+  if not (id and m and display and display > 0) or (m.display and m.display > 0) then return end
+  ns.db.portraits = ns.db.portraits or {}
+  ns.db.portraits[id] = ns.db.portraits[id] or {}
+  ns.db.portraits[id][m.enc] = { display, 1 }
+  cache[id] = nil
+  ns.Print(T("portrait_learned", locName(m)))
+  if ns.Contribute and ns.Contribute.OnPortrait then ns.Contribute.OnPortrait(id, m.enc, display) end
+end
+
+local function bossOfEnc(id, enc)
+  for _, m in ipairs(B.List(id)) do if m.kind == "boss" and m.enc == enc then return m end end
+end
+
+-- al apuntar, pasar el ratón o ver la placa de nombre de una criatura: si se llama como un boss
+-- sin retrato de esta instancia, se lee su modelo
+local function onUnitSeen(unit)
+  local id = ns.CurrentInstance()
+  if not id then return end
+  local name = ns.Plain(Call(UnitName, unit))
+  if type(name) ~= "string" or name == "" then return end
+  local lc = GetLocale and GetLocale() or ""
+  for _, m in ipairs(B.List(id)) do
+    if m.kind == "boss" and not (m.display and m.display > 0)
+        and (m.name == name or (m.lname and m.lname[lc] == name)) then
+      learnPortrait(id, m, bossDisplay(unit))
+      return
+    end
+  end
 end
 
 local function onEncounterStart(enc, name)
   enc, name = tonumber(ns.Plain(enc)), ns.Plain(name)
   local id = ns.CurrentInstance()
+  if id and enc then learnPortrait(id, bossOfEnc(id, enc), bossDisplay()) end
   if not (id and enc) or hasSpot(id, enc) then return end
   local x, y, z, _, sigma, fixed = ns.Locator.Get()
   if not fixed or (sigma and sigma > 15) then return end
@@ -234,8 +281,17 @@ function B.Init()
   f:RegisterEvent("CHAT_MSG_ADDON")
   f:RegisterEvent("PLAYER_REGEN_ENABLED")
   f:RegisterEvent("UPDATE_INSTANCE_INFO")
+  f:RegisterEvent("PLAYER_TARGET_CHANGED")
+  f:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+  f:RegisterEvent("NAME_PLATE_UNIT_ADDED")
   f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
-    if event == "ENCOUNTER_START" then
+    if event == "PLAYER_TARGET_CHANGED" then
+      onUnitSeen("target")
+    elseif event == "UPDATE_MOUSEOVER_UNIT" then
+      onUnitSeen("mouseover")
+    elseif event == "NAME_PLATE_UNIT_ADDED" then
+      if type(a1) == "string" then onUnitSeen(a1) end
+    elseif event == "ENCOUNTER_START" then
       onEncounterStart(a1, a2)
     elseif event == "ENCOUNTER_END" then
       local id = ns.CurrentInstance()
@@ -284,6 +340,7 @@ local function tooltipFor(self)
   if m.approx then GameTooltip:AddLine(T("boss_approx"), 0.7, 0.7, 0.7, true) end
   if m.fromPlayers then GameTooltip:AddLine(T("boss_from_players"), 0.7, 0.7, 0.7, true) end
   GameTooltip:Show()
+  ns.BossModel.Show(self, m.display, m.kind)
 end
 
 local function newPin(layer, style)
@@ -307,7 +364,10 @@ local function newPin(layer, style)
   end
   f:EnableMouse(true)
   f:SetScript("OnEnter", tooltipFor)
-  f:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  f:SetScript("OnLeave", function(self)
+    if GameTooltip then GameTooltip:Hide() end
+    ns.BossModel.Hide(self)
+  end)
   return f
 end
 
@@ -353,6 +413,7 @@ local function mapID(map)
   end
   return idOf[map] or nil
 end
+B.MapID = mapID
 
 function B.Draw(style, parent, canvas, level, round)
   local id = canvas and mapID(canvas.map)
@@ -389,8 +450,8 @@ function B.Draw(style, parent, canvas, level, round)
         for s = 1, segs do
           local i1, i2 = (s - 1) * 3 + 1, (s % npts) * 3 + 1
           local wgt = canvas:FloorWeight(math.min(path[i1 + 2], path[i2 + 2]) - 3, math.max(path[i1 + 2], path[i2 + 2]) + 3)
-          local x1, y1 = canvas:Project(path[i1], path[i1 + 1])
-          local x2, y2 = canvas:Project(path[i2], path[i2 + 1])
+          local x1, y1 = canvas:Project(path[i1], path[i1 + 1], path[i1 + 2])
+          local x2, y2 = canvas:Project(path[i2], path[i2 + 1], path[i2 + 2])
           local L = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
           if wgt > 0 and L > 0.5 then
             local ux, uy = (x2 - x1) / L, (y2 - y1) / L
@@ -457,7 +518,7 @@ function B.Draw(style, parent, canvas, level, round)
       local size = SIZE[m.kind][style] or 20
       local dead = m.kind == "boss" and killed[m.enc]
       for k, at in ipairs(m.at) do
-        local dx, dy = canvas:Project(at[1], at[2])
+        local dx, dy = canvas:Project(at[1], at[2], at[3])
         local wgt = canvas:FloorWeight((at[3] or 0) - 4, (at[3] or 0) + 4)
         if wgt > 0 and visible(dx, dy, size) then
           np = np + 1

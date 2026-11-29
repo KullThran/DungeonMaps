@@ -29,6 +29,13 @@ local function build()
   mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
   mask:SetAllPoints(holder)
 
+  -- fondo opaco con la forma del minimapa: tapa el mapa interior que el juego pinta debajo, que
+  -- si no se ve a la vez que la planta (dos mapas, uno encima del otro)
+  holder.backdrop = holder:CreateTexture(nil, "BACKGROUND", nil, -8)
+  holder.backdrop:SetAllPoints(holder)
+  holder.backdrop:SetColorTexture(0.06, 0.055, 0.05, 1)
+  holder.backdrop:Hide()
+
   -- flecha del jugador: la misma del minimapa del juego, muy por encima de los adornos que
   -- otros addons ponen sobre el minimapa (bordes, botones…)
   local top = CreateFrame("Frame", "DungeonMapsMinimapArrow", holder)
@@ -54,9 +61,11 @@ local function onUpdate()
   needle.root:SetFrameLevel(lvl + 1)
   needle.frame:Show()
   if not fixed then
+    holder.backdrop:Hide()
     canvas.frame:Hide()
     ns.Allies.HideAll("mini")
     ns.Bosses.HideAll("mini")
+    ns.QuestLoot.HideAll("mini")
     ns.ZoneLayer.HideAll("mini")
     local facing = Call(GetPlayerFacing)
     needle:SetRotation(rotating and 0 or (facing or heading or 0))
@@ -64,6 +73,7 @@ local function onUpdate()
     return
   end
   canvas.frame:Show()
+  holder.backdrop:Show()
 
   local radius = Call(C_Minimap.GetViewRadius) or 150
   local w = holder:GetWidth()
@@ -75,6 +85,7 @@ local function onUpdate()
   canvas:Layout()
   ns.ZoneLayer.Draw("mini", canvas, x, y, z)
   ns.Bosses.Draw("mini", holder, canvas, holder:GetFrameLevel() + 3, not minimapIsSquare())
+  ns.QuestLoot.Draw("mini", holder, canvas, holder:GetFrameLevel() + 4, not minimapIsSquare())
   ns.Allies.Draw("mini", holder, canvas, (not minimapIsSquare()) and mask or nil)
 
   -- flecha: apunta al rumbo; con el minimapa giratorio, siempre hacia arriba
@@ -89,12 +100,18 @@ function M.Refresh()
   if want then
     canvas:SetMap(map)
     canvas:SetMask((not minimapIsSquare()) and mask or nil)
+    local round = not minimapIsSquare()
+    if holder.backdrop.masked ~= round and holder.backdrop.AddMaskTexture then
+      pcall(round and holder.backdrop.AddMaskTexture or holder.backdrop.RemoveMaskTexture, holder.backdrop, mask)
+      holder.backdrop.masked = round
+    end
     holder:Show()
     holder:SetScript("OnUpdate", onUpdate)
     active = true
   else
     holder:Hide()
     ns.Bosses.HideAll("mini")
+    ns.QuestLoot.HideAll("mini")
     holder:SetScript("OnUpdate", nil)
     active = false
   end

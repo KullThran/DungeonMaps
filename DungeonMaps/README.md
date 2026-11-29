@@ -13,6 +13,12 @@ dentro de las instancias en el minimapa, en el mapa del mundo y en el atlas de s
     dice qué hace cada uno.
 - **Minimapa:** dibuja la planta bajo tu posición, a la escala del minimapa, con la flecha del
   minimapa del juego. Funciona con minimapa redondo o cuadrado y con "girar minimapa".
+- **Flecha del jugador:** por defecto, la original del WoW (la del minimapa y la del mapa) al
+  tamaño del juego. En Minimapa › Flecha del jugador hay seis estilos, con una muestra que gira:
+  la original, la original en HD, la original teñida del color de clase, la de Dungeon Maps
+  (plateada), la plateada de color de clase y la dorada; un deslizador de tamaño (50-200 %) y otro de
+  suavidad del movimiento (50-200 %: más alto, más tranquila pero con algo más de retraso).
+  Las originales son texturas del propio cliente de Forever; los cambios se ven al momento.
 - **Ventana de Dungeon Maps (`/dmaps`):** diseño "Piedra rúnica" (basalto con vetas de ámbar y
   bronce). La primera pestaña es el **atlas**:
   - a la izquierda, el listado de todas las instancias con su miniatura, un buscador y filtros
@@ -20,18 +26,50 @@ dentro de las instancias en el minimapa, en el mapa del mundo y en el atlas de s
   - a la derecha, la galería de miniaturas grandes o el mapa de la instancia elegida, con tu
     flecha, el rastro de tus pasos, rosa de los vientos, escala y las espirales de entrada.
   - Las miniaturas se pintan con las texturas reales del juego (`tools/make_previews.py`).
+  - **Vista 3D (maqueta):** el botón del pie del atlas, `/dmaps 3d` o la opción de Mapa del
+    mundo muestran la instancia como una maqueta de mesa: cada sala a su altura real y con
+    canto, girada e inclinada con el ratón (`Maqueta.lua`). Con "solo mi planta", las salas de
+    encima se vuelven casi transparentes para que no te tapen.
   - Las demás pestañas son las opciones. El tamaño de la ventana va del 50 al 150 %
     (deslizador de abajo o Ctrl + rueda).
 - **Bosses, raros y patrullas:** cada boss en su sitio del mapa (M, minimapa y atlas), con su
   retrato (del modelo de la criatura) en un aro de bronce y el número del encuentro; los raros,
   con su retrato en un borde de raro plateado; los derrotados se ponen grises. Los raros salen con todos sus sitios
   posibles y los que caminan, con su ruta punteada y flechas en el sentido de la marcha.
+  - A la izquierda del mapa (M y atlas), una columna de casillas con el retrato y el número de
+    cada boss en orden: derrotados en gris con una marca, sin localizar con un interrogante.
+    El nombre sale al pasar el ratón y un clic centra el mapa en él.
+  - Al pasar el ratón por un boss o un raro (en el mapa o en la lista) sale su modelo 3D
+    ampliado junto al tooltip, girando despacio: marco de bronce para los bosses y plateado con
+    las alas de raro para los raros. Se apaga en Opciones › General › Bosses y raros.
+  - Los retratos de los jefes de Forever salen del modelo de cada NPC en Wowhead Forever
+    (`known_bosses.json` → `portraits`); los que faltan los aprende el addon en el juego.
   - Datos de las instancias clásicas: base abierta de cMaNGOS (classic-db, GPL-3), generados
     con `tools/find_bosses.py`; los nombres de los encuentros salen de DungeonEncounter de Forever.
   - Instancias propias de Forever: al empezar un encuentro se guarda tu posición como la del
     boss (`db.learned`) y se comparte con el grupo al salir de combate (mensaje `B1:`).
   - Se ocultan con el icono de la calavera del mapa M, `/dmaps bosses` o en las opciones
     (bosses, raros y rutas por separado).
+- **Misiones y botín:** en el atlas, los botones Misiones y Botín (arriba a la derecha) abren un
+  panel sobre el lado derecho del mapa (`QuestLoot.lua`).
+  - Misiones de la mazmorra de tu bando, por nivel y con el color de dificultad, con sus previas
+    debajo y una marca de hecha, en el registro o lista para entregar. Un clic la marca en el mapa
+    (objetivos, quién la da y quién la recoge si están dentro) y enseña quién la da y en qué zona,
+    con un botón que pone un punto de ruta (del juego y de TomTom si está), y sus premios.
+  - Las que llevas de la instancia en la que estás se marcan solas en el mapa M, el minimapa y el
+    atlas (se quita en Opciones › Mapa del mundo).
+  - Botín de cada jefe en el orden de los encuentros y lo mejor de los enemigos, con la
+    probabilidad. Mayús+clic enlaza el objeto en el chat y Ctrl+clic te lo prueba.
+  - Las misiones de clase que se hacen dentro salen solo a tu clase, con su nombre.
+  - Datos: `Data/Dungeons.lua` (`tools/find_quests_loot.py`), con el esquema fijo
+    `Dungeons[mapa] = { name, mapID, levelRange, bosses = {{id, name, loot}}, quests = {{id, name,
+    giverNPC, giverZone, minLevel, prereqQuests, nextQuests}} }` y campos de más para el mapa. Clásicas
+    de cMaNGOS; las de Forever de Wowhead Forever (`-- src:` con la URL en cada línea). El nombre,
+    el icono y la calidad de los objetos los da el cliente. El cliente de Forever no trae el Diario
+    de mazmorras (tablas `Journal*`), así que el panel es propio.
+  - Lo que el addon ve al jugar en Forever se suma (`QuestLearn.lua`, `db.qlLearned`). Con la casilla de compartir viajan por el canal del addon (mensajes `M:`,
+    `O:` y `L:`; de quien da una misión fuera, solo la zona) y lo recibido (`db.qlShared`) sale
+    cuando lo dan dos fuentes. `tools/import_quests_loot.py` lo pasa a los datos.
 - **Atajo de teclado:** en General, un botón para elegir la tecla que abre y cierra las opciones
   (acción `DUNGEONMAPS_OPTIONS` de `Bindings.xml`; también en el menú Teclado del juego, AddOns).
 - **Aliados dentro de la instancia:** los miembros del grupo que también usan Dungeon Maps
@@ -83,11 +121,14 @@ derecho ahí abre el atlas).
 | `/dmaps modo` | cambia el método de dibujo de las teselas, si se ven mal |
 | `/dmaps version` | muestra la versión instalada |
 | `/dmaps bienvenida` | vuelve a abrir la bienvenida |
+| `/dmaps 3d` | atlas en 3D (maqueta) o plano |
 
 Los comandos también funcionan en inglés: `index`, `minimap`, `worldmap`, `locate`, `scale`,
 `status`, `mode`.
 
 En el mapa del atlas: la rueda hace zoom, arrastrar mueve el mapa y el clic derecho lo encaja.
+En la maqueta 3D, arrastrar gira e inclina, Mayús + arrastrar mueve y el clic derecho vuelve a
+la vista inicial.
 La ventana se mueve arrastrándola desde cualquier sitio fuera del mapa.
 
 ## Datos

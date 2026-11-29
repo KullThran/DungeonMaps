@@ -17,12 +17,18 @@ local DEFAULTS = {
   bosses = true,       -- bosses en los mapas (interruptor general de bosses, raros y patrullas)
   rares = true,        -- raros
   patrols = true,      -- rutas de patrulla
+  bossModel = true,    -- modelo 3D ampliado al pasar el ratón por un boss o raro
+  questMarks = true,   -- marcas de las misiones que llevas en los mapas
   exteriorAlpha = 0.35, -- opacidad de lo que rodea a la instancia (1 = sin atenuar)
   zoneBorders = true,  -- bordes y nombres de las subzonas
   shareBosses = true,  -- compartir las posiciones de jefes aprendidas en mazmorras de Forever
   collector = false,   -- pedir a los demás las posiciones que me faltan (recolector)
   language = "auto",   -- idioma del addon ("auto" = el del juego)
   windowScale = 1,     -- tamaño de la ventana de opciones (50-150 %)
+  atlas3d = false,     -- atlas en 3D (maqueta)
+  arrowStyle = "wow",   -- flecha del jugador: wow, wowhd, wowclass, dmaps, class, gold
+  arrowScale = 1,      -- tamaño de la flecha (0,5 a 2)
+  smoothing = 1,       -- suavidad del movimiento de la flecha (0,5 a 2; más = más suave y con más retraso)
   debug = false,
 }
 
@@ -59,6 +65,10 @@ events:SetScript("OnEvent", function(_, event, arg1)
       if DungeonMapsDB[k] == nil then DungeonMapsDB[k] = v end
     end
     DungeonMapsDB.mapKey = nil -- opción antigua: la tecla M ya no se sustituye
+    -- la 1.3.0 de pruebas guardaba la flecha dibujada por defecto: pasa a la del juego una vez
+    if DungeonMapsDB.arrowDefaults ~= 2 then
+      DungeonMapsDB.arrowStyle, DungeonMapsDB.arrowDefaults = "wow", 2
+    end
     ns.db = DungeonMapsDB
     ns.SetLanguage(ns.db.language)
     if not next(ns.Maps) then ns.Print(T("no_data")) end
@@ -73,6 +83,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
   elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
     C_Timer.After(1, refresh)
     if event == "PLAYER_ENTERING_WORLD" then ns.Version.OnLogin(); ns.Contribute.OnLogin()
+      ns.RebuildClassArrows()
       if ns.db.welcomed then ns.Welcome.OfferShareNotice() else ns.Welcome.Offer() end
     end
   elseif event == "PLAYER_LOGOUT" then
@@ -108,6 +119,7 @@ local function help()
     { " welcome", "help_welcome" },
     { " version", "help_version" },
     { " collector", "help_collector" },
+    { " 3d", "help_3d" },
   }
   for _, r in ipairs(rows) do ns.Print("|cffe8c890/dmaps%s|r %s", r[1], T(r[2])) end
 end
@@ -121,6 +133,7 @@ local ALIAS = {
   jefes = "bosses", boss = "bosses", raros = "bosses",
   version = "version", ["versión"] = "version", ver = "version", v = "version",
   colector = "collector", recolector = "collector",
+  maqueta = "3d", ["3D"] = "3d", ["2d"] = "3d",
 }
 
 SLASH_DUNGEONMAPS1 = "/dmaps"
@@ -192,6 +205,11 @@ SlashCmdList.DUNGEONMAPS = function(msg)
     -- por si el cliente dibuja mal las teselas giradas: alterna el método de dibujo
     ns.db.rotateMode = (ns.db.rotateMode == "rotation") and "texcoord" or "rotation"
     ns.Print(T("draw_mode", ns.db.rotateMode))
+  elseif cmd == "3d" then
+    -- abre el atlas en la instancia actual (o el último mapa) y alterna plano / maqueta
+    if not ns.Atlas.IsShown() then ns.Atlas.Toggle() end
+    ns.Atlas.Set3D(not ns.Atlas.Is3D())
+    ns.Print(T("view_3d_toggle", yesno(ns.Atlas.Is3D())))
   elseif cmd == "collector" then
     ns.db.collector = not ns.db.collector
     ns.Print(T(ns.db.collector and "collector_on" or "collector_off"))
