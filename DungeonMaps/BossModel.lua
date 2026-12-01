@@ -92,10 +92,14 @@ local function place(anchor)
     -- debajo del tooltip; si no cabe abajo, encima
     local bottom = tip:GetBottom()
     local scale = tip:GetEffectiveScale() / frame:GetEffectiveScale()
+    -- con el tooltip a la izquierda de lo señalado (el rastreador de jefes), el modelo se alinea por
+    -- la derecha del tooltip para no tapar lo señalado
+    local tr, al = tip:GetRight(), anchor.GetLeft and anchor:GetLeft()
+    local side = (tr and al and tr * tip:GetEffectiveScale() <= al * anchor:GetEffectiveScale() + 2) and "RIGHT" or "LEFT"
     if bottom and bottom * scale < SIZE + 8 then
-      frame:SetPoint("BOTTOMLEFT", tip, "TOPLEFT", 0, 4)
+      frame:SetPoint("BOTTOM" .. side, tip, "TOP" .. side, 0, 4)
     else
-      frame:SetPoint("TOPLEFT", tip, "BOTTOMLEFT", 0, -4)
+      frame:SetPoint("TOP" .. side, tip, "BOTTOM" .. side, 0, -4)
     end
   else
     frame:SetPoint("LEFT", anchor, "RIGHT", 8, 0)
