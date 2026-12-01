@@ -144,7 +144,9 @@ function Canvas:SetMap(map)
   end
   for i, q in ipairs(map.quads or {}) do
     local tex = table.remove(self.poolQ) or f:CreateTexture(nil, "ARTWORK")
-    tex:SetDrawLayer("ARTWORK", math.min(7, math.floor((i - 1) / 64) - 8 + 1))
+    -- los rellenos de los pasos entre zonas (décimo campo = 1, tools/fill_gaps.py) van por
+    -- debajo de todas las teselas del juego
+    tex:SetDrawLayer("ARTWORK", q[10] == 1 and -8 or math.min(7, math.floor((i - 1) / 64) - 8 + 1))
     tex:SetTexture(q[1], CLAMP, CLAMP)
     tex:SetRotation(0)
     tint(tex, self.style)
