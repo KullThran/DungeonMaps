@@ -5,7 +5,8 @@
 -- siguiente en dorado y los demás en blanco, cada uno con su retrato redondo a la derecha, y arriba
 -- cuántos van ("2/5"). Bajo la cabecera: el nombre de la instancia y su dificultad, y lo que va de
 -- la visita: las muertes del grupo, la experiencia de los bichos (la de las misiones entregadas
--- dentro no cuenta) y el oro ganado (lo de los vendedores no cuenta).
+-- dentro no cuenta) y el oro ganado (lo de los vendedores no cuenta), y el tiempo que llevas (se
+-- para al caer el último jefe).
 -- La idea es la del rastreador de mazmorras de KUI Forever (del mismo autor): se lee lo que da el
 -- juego en los objetivos de la mazmorra (C_ScenarioInfo / C_Scenario) y, si no da nada, los jefes
 -- de Data/Bosses.lua con los que llevas muertos (Bosses.lua). Clic en un jefe: el atlas abierto en
@@ -36,8 +37,9 @@ local SKULL = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_8:12:12:0:0|t"
 local GOLD_COIN = "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t"
 local SILVER_COIN = "|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t"
 local COPPER_COIN = "|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t"
+local CLOCK = "|TInterface\\Icons\\INV_Misc_PocketWatch_01:12:12:0:0:64:64:6:58:6:58|t"
 
-local frame, dirty, wait, deathWait = nil, true, 0, 0
+local frame, dirty, wait, deathWait, clockWait = nil, true, 0, 0, 0
 local rows = {}
 local xpLast, moneyLast, merchantOpen
 
@@ -92,6 +94,15 @@ local function coins(copper)
   return copper .. COPPER_COIN
 end
 DT.Coins = coins
+
+-- 12:34, o 1:02:03 pasada la hora
+local function clockText(secs)
+  secs = math.max(0, math.floor(secs or 0))
+  local h, m, s = math.floor(secs / 3600), math.floor(secs % 3600 / 60), secs % 60
+  if h > 0 then return ("%d:%02d:%02d"):format(h, m, s) end
+  return ("%d:%02d"):format(m, s)
+end
+DT.ClockText = clockText
 
 ---------------------------------------------------------------------------
 -- Datos: los objetivos de jefes del juego y, si no, los de Data/Bosses.lua
@@ -227,6 +238,12 @@ local function current()
 end
 
 function DT.Run() return current() end
+-- segundos de la visita: desde que entraste hasta ahora, o hasta que cayó el último jefe
+function DT.Elapsed(r)
+  r = r or current()
+  if not (r and r.start) then return 0 end
+  return math.max(0, (r.doneAt or now()) - r.start)
+end
 function DT.MobsXP(r) r = r or current(); return r and math.max(0, (r.xp or 0) - (r.questXP or 0)) or 0 end
 
 local function trackXP()
@@ -374,6 +391,7 @@ local function statsTip(self)
   GameTooltip:SetOwner(self, "ANCHOR_LEFT")
   GameTooltip:SetText(T("bt_run"), 1, 0.82, 0)
   if r.diffName and r.diffName ~= "" then GameTooltip:AddDoubleLine(T("bt_difficulty"), r.diffName, 0.8, 0.8, 0.8, 1, 1, 1) end
+  GameTooltip:AddDoubleLine(T("bt_time"), clockText(DT.Elapsed(r)), 0.8, 0.8, 0.8, 1, 1, 1)
   GameTooltip:AddDoubleLine(T("bt_deaths"), tostring(r.deaths or 0), 0.8, 0.8, 0.8, 1, 1, 1)
   if not atLevelCap() then
     GameTooltip:AddDoubleLine(T("bt_xp"), thousands(DT.MobsXP(r)), 0.8, 0.8, 0.8, 1, 1, 1)
@@ -491,10 +509,15 @@ local function build()
   f.diff:SetPoint("TOPRIGHT", h, "BOTTOMRIGHT", -PAD, -5)
   f.diff:SetJustifyH("RIGHT")
   f.diff:SetTextColor(AMBER[1], AMBER[2], AMBER[3])
+  -- el tiempo de la visita, entre la instancia y la dificultad
+  f.clock = f:CreateFontString(nil, "OVERLAY")
+  textStyle(f.clock, ns.FONT_TEXT, 11)
+  f.clock:SetPoint("RIGHT", f.diff, "LEFT", -8, 0)
+  f.clock:SetJustifyH("RIGHT")
   f.sub = f:CreateFontString(nil, "OVERLAY")
   textStyle(f.sub, ns.FONT_TEXT, 11)
   f.sub:SetPoint("TOPLEFT", h, "BOTTOMLEFT", PAD + 2, -5)
-  f.sub:SetPoint("RIGHT", f.diff, "LEFT", -6, 0)
+  f.sub:SetPoint("RIGHT", f.clock, "LEFT", -6, 0)
   f.sub:SetJustifyH("LEFT")
   f.sub:SetWordWrap(false)
   f.sub:SetTextColor(INK_DIM[1], INK_DIM[2], INK_DIM[3])
@@ -527,6 +550,13 @@ local function build()
   f.line:SetColorTexture(BRONZE[1], BRONZE[2], BRONZE[3], 0.45)
   f:Hide()
   DT.frame = f
+end
+
+local function paintClock(r)
+  if not (frame and r) then return end
+  frame.clock:SetText(CLOCK .. " " .. clockText(DT.Elapsed(r)))
+  local c = r.doneAt and INK_DONE or INK
+  frame.clock:SetTextColor(c[1], c[2], c[3])
 end
 
 local function paintStats(r)
@@ -569,6 +599,8 @@ function DT.Update(force)
     r = runFor(mid, tonumber(diffID) or 0, nDone)
     r.diffName = type(diffName) == "string" and diffName or r.diffName
     r.allDone = #list > 0 and nDone == #list
+    if r.allDone then r.doneAt = r.doneAt or now() else r.doneAt = nil end
+    if ns.Bosses.TouchKills then ns.Bosses.TouchKills() end
   end
   if #list == 0 or (r and db().bossTrackerClosed == r.start) then frame:Hide() return end
   local h = frame.head
@@ -579,7 +611,7 @@ function DT.Update(force)
   frame:Show()
   if not isOpen() then
     for _, row_ in ipairs(rows) do row_:Hide() end
-    frame.sub:Hide(); frame.diff:Hide(); frame.stats:Hide(); frame.line:Hide()
+    frame.sub:Hide(); frame.diff:Hide(); frame.clock:Hide(); frame.stats:Hide(); frame.line:Hide()
     frame:SetHeight(HEAD_H + 4)
     for i = 3, 4 do frame.corners[i]:Hide() end
     return
@@ -588,7 +620,8 @@ function DT.Update(force)
   frame.sub:SetText((map and ns.MapName and ns.MapName(map)) or "")
   frame.diff:SetText(r and r.diffName or "")
   frame.sub:Show(); frame.diff:Show(); frame.stats:Show(); frame.line:Show()
-  if r then paintStats(r) end
+  frame.clock:SetShown(r ~= nil)
+  if r then paintStats(r); paintClock(r) end
   local y = HEAD_H + 2 + INFO_H + 2
   for i, b in ipairs(list) do
     local rw = row(i)
@@ -684,6 +717,11 @@ ev:SetScript("OnUpdate", function()
   if DT.inside and t >= deathWait then
     deathWait = t + 1
     if trackDeaths() then dirty = true end
+  end
+  -- el reloj, cada segundo
+  if DT.inside and t >= clockWait and frame and frame:IsShown() and isOpen() then
+    clockWait = t + 1
+    paintClock(current())
   end
   DT.Update(false)
 end)

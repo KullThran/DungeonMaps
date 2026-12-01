@@ -43,7 +43,8 @@ local COLOR = { boss = { 1, 0.74, 0.30 }, rare = { 0.78, 0.86, 1 } }
 local pools = {}        -- estilo -> { layer, pins, dashes, arrows }
 B.stats = {}            -- estilo -> { iconos, trazos de ruta, trazos de flecha } del último dibujo
 local killed = {}       -- encuentro -> true (instancia actual)
-local killedMap
+local killedMap, killedDiff, killedName
+local KILLS_GAP = 1800  -- media hora fuera: al volver es otra copia de la mazmorra
 local pending = {}      -- aprendidos que esperan a salir de combate para compartirse
 local registered = false
 
@@ -135,8 +136,65 @@ end
 ---------------------------------------------------------------------------
 -- Derrotados
 ---------------------------------------------------------------------------
+-- Los derrotados se guardan (ns.db.bossKills = { mid, diff, name, seen, set }) para que sigan
+-- marcados al morir y volver a entrar desde el cadáver, al recargar o al reconectar. Se olvidan
+-- si cambia la mazmorra o la dificultad, tras media hora fuera, si la reinicias (el mensaje del
+-- juego) o si un jefe que dabas por muerto vuelve a pelear (otra copia de la mazmorra).
+local function nowSec() return Call(GetServerTime) or Call(time) or 0 end
+local function diffNow()
+  local _, _, d = Call(GetInstanceInfo)
+  return tonumber(ns.Plain(d)) or 0
+end
+
+local function saveKills()
+  if not (ns.db and killedMap) then return end
+  local set = {}
+  for enc in pairs(killed) do set[enc] = true end
+  ns.db.bossKills = { mid = killedMap, diff = killedDiff, name = killedName, seen = nowSec(), set = set }
+end
+
+-- sigue dentro: la media hora cuenta desde la última vez que estuviste
+function B.TouchKills()
+  local s = ns.db and ns.db.bossKills
+  if killedMap and type(s) == "table" and s.mid == killedMap then s.seen = nowSec() end
+end
+
 local function resetKilled(id)
-  if killedMap ~= id then wipe(killed); killedMap = id end
+  if not id then
+    -- fuera (de fantasma camino del cuerpo, por ejemplo): se guarda lo que había y se suelta
+    if killedMap then saveKills(); wipe(killed); killedMap, killedDiff, killedName = nil, nil, nil end
+    return
+  end
+  local diff = diffNow()
+  if killedMap == id and killedDiff == diff then return end
+  wipe(killed); killedMap, killedDiff = id, diff
+  local name = ns.Plain(Call(GetInstanceInfo))
+  killedName = type(name) == "string" and name or nil   -- para reconocer el aviso de reinicio
+  local s = ns.db and ns.db.bossKills
+  if type(s) == "table" and s.mid == id and s.diff == diff and type(s.set) == "table"
+      and nowSec() - (tonumber(s.seen) or 0) <= KILLS_GAP then
+    for enc in pairs(s.set) do killed[enc] = true end
+  end
+  saveKills()
+end
+
+-- "<mazmorra> se ha reiniciado.": lo guardado de esa mazmorra ya no vale
+local resetPattern
+local function onSystemMessage(msg)
+  msg = ns.Plain(msg)
+  if type(msg) ~= "string" or type(INSTANCE_RESET_SUCCESS) ~= "string" then return end
+  if not resetPattern then
+    local pat = INSTANCE_RESET_SUCCESS:gsub("%%s", "")
+    pat = pat:gsub("[%(%)%.%+%-%*%?%[%]%^%$%%]", "%%%0")
+    resetPattern = "^" .. pat:gsub("", "(.+)") .. "$"
+  end
+  local name = msg:match(resetPattern)
+  if not name then return end
+  local s = ns.db and ns.db.bossKills
+  if type(s) == "table" and (not s.name or s.name == name) then
+    ns.db.bossKills = nil
+    if not ns.CurrentInstance() then wipe(killed); killedMap, killedDiff, killedName = nil, nil, nil end
+  end
 end
 
 -- bosses de tu bloqueo (bandas y mazmorras con bloqueo): por el nombre, en el idioma del juego
@@ -162,6 +220,7 @@ local function readLockouts(id)
       end
     end
   end
+  saveKills()
 end
 
 function B.IsKilled(enc) return killed[enc] and true or false end
@@ -287,6 +346,7 @@ function B.Init()
   f:RegisterEvent("PLAYER_TARGET_CHANGED")
   f:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
   f:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+  f:RegisterEvent("CHAT_MSG_SYSTEM")
   f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
     if event == "PLAYER_TARGET_CHANGED" then
       onUnitSeen("target")
@@ -295,12 +355,17 @@ function B.Init()
     elseif event == "NAME_PLATE_UNIT_ADDED" then
       if type(a1) == "string" then onUnitSeen(a1) end
     elseif event == "ENCOUNTER_START" then
+      -- un jefe que dabas por muerto vuelve a pelear: es otra copia de la mazmorra
+      local enc = tonumber(ns.Plain(a1))
+      if enc and killed[enc] then wipe(killed); saveKills() end
       onEncounterStart(a1, a2)
     elseif event == "ENCOUNTER_END" then
       local id = ns.CurrentInstance()
       resetKilled(id)
-      if ns.Plain(a5) == 1 and tonumber(ns.Plain(a1)) then killed[tonumber(ns.Plain(a1))] = true end
+      if ns.Plain(a5) == 1 and tonumber(ns.Plain(a1)) then killed[tonumber(ns.Plain(a1))] = true; saveKills() end
       flush()
+    elseif event == "CHAT_MSG_SYSTEM" then
+      onSystemMessage(a1)
     elseif event == "CHAT_MSG_ADDON" then
       onMessage(a1, a2, a3, a4)
     elseif event == "PLAYER_REGEN_ENABLED" then
