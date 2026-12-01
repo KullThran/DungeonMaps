@@ -35,7 +35,8 @@ local REPLY_QUORUM = 3        -- respuestas de otros a un Q: tras las que ya no 
 C.stats = { sent = 0, bytes = 0, received = 0, dropped = 0 }
 C.noChannel = false
 
-local warned, sessionDone, retrying = false, false, false
+local warned, sessionDone = false, false
+local retrying = false        -- hay un envío de la cola programado (C_Timer)
 local perSrc = {}             -- src -> aportaciones aceptadas en esta sesión
 local queue = {}              -- R: pendientes de enviar (de OnLearned)
 local waiting                 -- respuesta pendiente a un Q:
@@ -145,12 +146,26 @@ local function locked()
   return f and Call(f) and true or false
 end
 
+-- Cupo de envíos (cubo de fichas): hasta BURST seguidos y luego uno cada GAP segundos. El cliente
+-- limita los mensajes de addon por prefijo y descarta los de una ráfaga larga.
+local GAP, BURST = 0.25, 8
+local tokens, tokensAt = BURST, nil
+local function refill()
+  local t = GetTime and GetTime() or 0
+  if tokensAt and t > tokensAt then tokens = math.min(BURST, tokens + (t - tokensAt) / GAP) end
+  tokensAt = t
+end
+
 local function send(msg, dest)
+  refill()
+  tokens = tokens - 1         -- también si no sale: así el bucle de pump siempre avanza
   if not (dest and C_ChatInfo and C_ChatInfo.SendAddonMessage) then return end
-  if pcall(C_ChatInfo.SendAddonMessage, PREFIX, msg, dest[1], dest[2]) then
-    C.stats.sent = C.stats.sent + 1
-    C.stats.bytes = C.stats.bytes + #msg
-  end
+  local ok, res = pcall(C_ChatInfo.SendAddonMessage, PREFIX, msg, dest[1], dest[2])
+  -- según el cliente devuelve nada, un booleano o un enum (0 = enviado); false o un número
+  -- distinto de 0 es que no salió (p. ej. por el límite de mensajes)
+  if not ok or res == false or (type(res) == "number" and res ~= 0) then return end
+  C.stats.sent = C.stats.sent + 1
+  C.stats.bytes = C.stats.bytes + #msg
 end
 
 -- e = { mapa, enc, x, y, z, modelo, fuente original (solo en los reenvíos) }
@@ -170,21 +185,41 @@ local function drip(msgs, i, dest)
   if i < #msgs then C_Timer.After(1, function() drip(msgs, i + 1, dest) end) end
 end
 
-local function flush()
-  if not next(queue) then return end
-  if not allowed() then wipe(queue) return end
+-- La cola sale por destinos (un mensaje a cada uno) mientras quede cupo; lo demás espera a que
+-- el cupo se recargue, revisando cada GAP segundos.
+local outbox = {}             -- { mensaje, destino } listos para enviar, en orden
+
+local function pump()
+  retrying = false
+  if not allowed() then wipe(queue); wipe(outbox) return end
   if locked() then
-    if not retrying then
-      retrying = true
-      C_Timer.After(5, function() retrying = false; flush() end)
-    end
+    retrying = true
+    C_Timer.After(5, pump)
     return
   end
-  local dests = targets()
-  for _, msg in ipairs(queue) do
-    for _, d in ipairs(dests) do send(msg, d) end
+  if next(queue) then
+    local dests = targets()
+    for _, msg in ipairs(queue) do
+      for _, d in ipairs(dests) do outbox[#outbox + 1] = { msg, d } end
+    end
+    wipe(queue)
   end
-  wipe(queue)
+  refill()
+  while outbox[1] and tokens >= 1 do
+    local item = table.remove(outbox, 1)
+    send(item[1], item[2])
+  end
+  if outbox[1] then
+    retrying = true
+    C_Timer.After(GAP, pump)
+  end
+end
+
+local function flush()
+  if not (next(queue) or next(outbox)) then return end
+  if not allowed() then wipe(queue); wipe(outbox) return end
+  if retrying then return end   -- ya hay un envío programado: recogerá lo nuevo
+  pump()
 end
 
 ---------------------------------------------------------------------------
@@ -354,7 +389,7 @@ end
 ---------------------------------------------------------------------------
 function C.SetSharing(on)
   ns.db.shareBosses = on and true or false
-  if allowed() then join() else leave(); wipe(queue) end
+  if allowed() then join() else leave(); wipe(queue); wipe(outbox) end
 end
 
 -- un jefe aprendido en el juego (lo llama Bosses al empezar el encuentro)
@@ -425,7 +460,7 @@ local function onQuery(hex, dist)
   end)
 end
 
--- misiones y botín aprendidos (QuestLearn.lua): M:, O:, L:
+-- misiones y botín aprendidos (QuestLearn.lua): M:, O:, L: y los consejos T:
 function C.QueueQL(msg)
   if not (C.QuestLootAllowed() and type(msg) == "string" and #msg <= 255) then return end
   join()
@@ -438,7 +473,7 @@ local function onMessage(prefix, text, dist, sender)
   text, dist, sender = ns.Plain(text), ns.Plain(dist), ns.Plain(sender)
   if type(text) ~= "string" or type(sender) ~= "string" then return end
   local kind = text:sub(1, 2)
-  local ql = kind == "M:" or kind == "O:" or kind == "L:"
+  local ql = kind == "M:" or kind == "O:" or kind == "L:" or kind == "T:"
   if kind ~= "R:" and kind ~= "S:" and kind ~= "Q:" and not ql then return end
   if sender:gsub("%-.*$", "") == Call(UnitName, "player") then return end   -- mi propio eco
   if #text > 255 then C.stats.dropped = C.stats.dropped + 1 return end

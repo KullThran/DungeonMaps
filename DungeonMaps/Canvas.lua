@@ -84,6 +84,15 @@ function Canvas:ExteriorAlpha()
   return v
 end
 
+-- Pone a la textura la máscara indicada (o ninguna). La textura recuerda en dmMask cuál
+-- lleva, para no añadir dos veces la misma al reutilizarla ni dejarle una vieja puesta.
+local function setTexMask(tex, mask)
+  if tex.dmMask == mask then return end
+  if tex.dmMask then pcall(tex.RemoveMaskTexture, tex, tex.dmMask) end
+  if mask then pcall(tex.AddMaskTexture, tex, mask) end
+  tex.dmMask = mask
+end
+
 -- colores reales del juego, sin filtros, en todos los estilos
 local function tint(tex)
   tex:SetDesaturated(false)
@@ -110,7 +119,7 @@ function Canvas:SetMap(map)
   if not map then return end
   for _, pt in ipairs(map.portals or {}) do
     local tex = table.remove(self.poolP) or newPortalTexture(f)
-    if self.mask then pcall(tex.AddMaskTexture, tex, self.mask) end
+    setTexMask(tex, self.mask)
     self.portals[#self.portals + 1] = { tex = tex, x = pt[1], y = pt[2], z = pt[3] }
   end
 
@@ -121,6 +130,7 @@ function Canvas:SetMap(map)
     tex:SetRotation(0)
     tint(tex, self.style)
     tex:SetAlpha(1)
+    setTexMask(tex, self.mask)
     self.terrain[#self.terrain + 1] = { tex = tex, x = t[2], y = t[3], ext = t[4] == 1 }
   end
   -- celdas exteriores de las teselas mixtas: velo del color del fondo encima de todo
@@ -129,7 +139,7 @@ function Canvas:SetMap(map)
     tex:SetDrawLayer("ARTWORK", 7)
     tex:SetTexture("Interface\\Buttons\\WHITE8X8", CLAMP, CLAMP)   -- recortable al girar el minimapa
     tex:SetVertexColor(BG_R, BG_G, BG_B)
-    if self.mask then pcall(tex.AddMaskTexture, tex, self.mask) end
+    setTexMask(tex, self.mask)
     self.extRects[#self.extRects + 1] = { tex = tex, x = e[1], y = e[2], w = e[3], h = e[4] }
   end
   for i, q in ipairs(map.quads or {}) do
@@ -138,6 +148,7 @@ function Canvas:SetMap(map)
     tex:SetTexture(q[1], CLAMP, CLAMP)
     tex:SetRotation(0)
     tint(tex, self.style)
+    setTexMask(tex, self.mask)
     -- ejes de la imagen en yardas de pantalla: b = filas (ancho w), a = columnas (alto h),
     -- la imagen del juego va transpuesta respecto a la pantalla
     local phi = -q[6]
@@ -149,14 +160,14 @@ end
 
 function Canvas:SetMask(mask)
   if self.mask == mask then return end
-  local function apply(tex)
-    if self.mask then pcall(tex.RemoveMaskTexture, tex, self.mask) end
-    if mask then pcall(tex.AddMaskTexture, tex, mask) end
+  for _, t in ipairs(self.terrain) do setTexMask(t.tex, mask) end
+  for _, q in ipairs(self.quads) do setTexMask(q.tex, mask) end
+  for _, pt in ipairs(self.portals) do setTexMask(pt.tex, mask) end
+  for _, r in ipairs(self.extRects or {}) do setTexMask(r.tex, mask) end
+  -- las de las reservas también: al quitar la máscara no se queda ninguna con la vieja
+  for _, pool in ipairs({ self.poolT, self.poolQ, self.poolP, self.poolE }) do
+    for _, tex in ipairs(pool) do setTexMask(tex, mask) end
   end
-  for _, t in ipairs(self.terrain) do apply(t.tex) end
-  for _, q in ipairs(self.quads) do apply(q.tex) end
-  for _, pt in ipairs(self.portals) do apply(pt.tex) end
-  for _, r in ipairs(self.extRects or {}) do apply(r.tex) end
   self.mask = mask
 end
 

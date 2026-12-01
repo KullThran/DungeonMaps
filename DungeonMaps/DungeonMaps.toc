@@ -12,7 +12,7 @@
 ## Notes-zhCN: 在小地图以及地下城、团队副本和战场地图上显示你的位置。
 ## Notes-zhTW: 在小地圖以及地城、團隊副本和戰場地圖上顯示你的位置。
 ## Author: KullThran
-## Version: 1.3.0
+## Version: 1.4.0
 ## SavedVariables: DungeonMapsDB
 ## AddonCompartmentFunc: DungeonMaps_OnAddonCompartmentClick
 ## Category: Map & Minimap
@@ -27,6 +27,9 @@ Data\LoadScreens.lua
 Data\Anchors.lua
 Data\Bosses.lua
 Data\Dungeons.lua
+Data\NpcNames.lua
+Data\QuestTips.lua
+Data\TierSets.lua
 Data\ForeverArt.lua
 Locales.lua
 Util.lua
@@ -37,8 +40,12 @@ Bosses.lua
 Contribute.lua
 BossList.lua
 QuestLearn.lua
+Darkmoon.lua
 QuestLoot.lua
+QuestMarkers.lua
+QuestFloat.lua
 QuestTracker.lua
+DungeonTracker.lua
 Version.lua
 Canvas.lua
 Maqueta.lua
@@ -46,6 +53,7 @@ Zones.lua
 MinimapLayer.lua
 WorldMapLayer.lua
 Atlas.lua
+Tiers.lua
 Options.lua
 Welcome.lua
 MinimapButton.lua

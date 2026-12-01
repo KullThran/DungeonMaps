@@ -28,6 +28,7 @@ local BOSS_Q, TRASH_Q = 2, 3 -- calidad mínima que se guarda (verde para jefes,
 local MAX_CORPSES = 400      -- cadáveres recordados (para no contar dos veces el mismo)
 
 local detail, completing     -- QUEST_DETAIL / QUEST_COMPLETE pendientes
+local ghost, learnTip, learnTipsOnAccept   -- consejos aprendidos (más abajo)
 local progress = {}          -- misión -> objetivos cumplidos (para ver cuándo avanza)
 local corpses, corpseList = {}, {}
 local bossNpc = {}           -- criatura -> encuentro (boss1..boss5 del encuentro en curso)
@@ -254,16 +255,19 @@ local function itemOf(link)
   return type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
 end
 
+-- Devuelve los premios y si la lectura está completa: falta algún objeto si el juego aún no lo
+-- tiene en caché (su enlace sale nil), y entonces no se guarda para poder leerlo más tarde.
 local function readRewards(qid, fromLog)
   local out = { c = {}, r = {} }
   local numC = fromLog and GetNumQuestLogChoices or GetNumQuestChoices
   local numR = fromLog and GetNumQuestLogRewards or GetNumQuestRewards
   local link = fromLog and GetQuestLogItemLink or GetQuestItemLink
-  for i = 1, tonumber(Call(numC, qid)) or 0 do
+  local nC, nR = tonumber(Call(numC, qid)) or 0, tonumber(Call(numR, qid)) or 0
+  for i = 1, nC do
     local id = itemOf(Call(link, "choice", i))
     if id then out.c[#out.c + 1] = id end
   end
-  for i = 1, tonumber(Call(numR, qid)) or 0 do
+  for i = 1, nR do
     local id = itemOf(Call(link, "reward", i))
     if id then out.r[#out.r + 1] = id end
   end
@@ -271,16 +275,22 @@ local function readRewards(qid, fromLog)
   local x = tonumber(Call(fromLog and GetQuestLogRewardXP or GetRewardXP, qid)) or 0
   if m > 0 then out.m = m end
   if x > 0 then out.x = x end
-  return out
+  return out, (#out.c == nC and #out.r == nR)
 end
 
-local function saveRewards(qid, r)
+local function saveRewards(qid, r, complete)
   qid = tonumber(qid)
   if not (ns.db and qid and qid > 0 and r) then return end
   if #r.c == 0 and #r.r == 0 and not r.m and not r.x then return end
   local R = ns.db.qlRewards
   if type(R) ~= "table" then R = {}; ns.db.qlRewards = R end
   local old = R[qid]
+  -- incompleta (objetos sin cargar): no se guarda, para que se vuelva a leer más tarde; de lo
+  -- ya guardado solo se actualizan el dinero y la experiencia
+  if not complete then
+    if old then old.m, old.x = r.m or old.m, r.x or old.x end
+    return
+  end
   -- lo ya visto no se pierde si esta vez el juego aún no tenía algún objeto cargado
   if old and (#old.c + #old.r) > (#r.c + #r.r) then
     old.m, old.x = r.m or old.m, r.x or old.x
@@ -296,10 +306,16 @@ function QN.Rewards(qid)
 end
 
 -- de una misión del registro: se elige un momento en el registro para leerla y se deja como estaba
+-- triedLog[misión] = true si ya se leyó entera; si no, el momento del último intento (se
+-- reintenta pasados RETRY_LOG segundos, cuando el juego ya haya cargado los objetos)
 local triedLog = {}
+local RETRY_LOG = 5
 function QN.LearnFromLog(qid)
-  if triedLog[qid] or not SelectQuestLogEntry then return end
-  triedLog[qid] = true
+  if not SelectQuestLogEntry then return end
+  local t = GetTime and GetTime() or 0
+  local tried = triedLog[qid]
+  if tried == true or (tried and t - tried < RETRY_LOG) then return end
+  triedLog[qid] = t
   local CQ = C_QuestLog
   local idx = CQ and Call(CQ.GetLogIndexForQuestID, qid)
   if not idx and GetQuestLogIndexByID then idx = Call(GetQuestLogIndexByID, qid) end
@@ -312,9 +328,93 @@ function QN.LearnFromLog(qid)
   if not (idx and idx > 0) then return end
   local prev = Call(GetQuestLogSelection)
   if not pcall(SelectQuestLogEntry, idx) then return end
-  local r = readRewards(qid, true)
+  local r, complete = readRewards(qid, true)
   if prev and prev > 0 then pcall(SelectQuestLogEntry, prev) end
-  saveRewards(qid, r)
+  if complete then triedLog[qid] = true end
+  saveRewards(qid, r, complete)
+end
+
+---------------------------------------------------------------------------
+-- Consejos aprendidos (de cualquier misión, no solo de las mazmorras de Forever): lo que ninguna
+-- base de datos dice. En DungeonMapsDB.qlTips[misión] = { g = se coge siendo fantasma, ge = se
+-- entrega siendo fantasma, t = segundos de tiempo límite, sh = true/false si se puede compartir }.
+-- Con la casilla de compartir viaja como T:<misión>:<código> (g, ge, t<segundos>, sh, ns) y lo de
+-- los demás cuenta cuando lo dan dos fuentes (QN.Tips).
+---------------------------------------------------------------------------
+local TIP_CODES = { g = true, ge = true, sh = true, ns = true }
+
+function ghost()
+  return (Call(UnitIsGhost, "player") or Call(UnitIsDeadOrGhost, "player")) and true or false
+end
+
+local function tipsDB()
+  if not ns.db then return nil end
+  local T2 = ns.db.qlTips
+  if type(T2) ~= "table" then T2 = {}; ns.db.qlTips = T2 end
+  return T2
+end
+
+-- guarda un código (g, ge, sh, ns o t<segundos>) y lo manda si es nuevo
+function learnTip(qid, code)
+  local D = tipsDB()
+  if not (D and qid and qid > 0) then return end
+  local e = D[qid] or {}
+  local new
+  if code == "g" or code == "ge" then
+    new = not e[code]; e[code] = true
+  elseif code == "sh" or code == "ns" then
+    local v = code == "sh"
+    new = e.sh ~= v; e.sh = v
+  else
+    local secs = tonumber(code:match("^t(%d+)$"))
+    if not secs then return end
+    new = e.t ~= secs; e.t = secs
+  end
+  D[qid] = e
+  if new then
+    if canShare() then ns.Contribute.QueueQL(("T:%d:%s"):format(qid, code)) end
+    changed()
+  end
+end
+
+-- al aceptarla: si eras fantasma, su tiempo límite y si se puede compartir (cuando el registro ya la tiene)
+function learnTipsOnAccept(qid, wasGhost)
+  if wasGhost then learnTip(qid, "g") end
+  local function later()
+    local CQ = C_QuestLog
+    local total = CQ and Call(CQ.GetTimeAllowed, qid)
+    total = tonumber(total)
+    if total and total > 0 then learnTip(qid, "t" .. math.floor(total + 0.5)) end
+    local push = CQ and Call(CQ.IsPushableQuest, qid)
+    if push == true then learnTip(qid, "sh") elseif push == false then learnTip(qid, "ns") end
+  end
+  if C_Timer and C_Timer.After then C_Timer.After(1, later) else later() end
+end
+
+local MAX_TIP_Q = 500
+
+-- lo propio, y lo de los demás confirmado por dos fuentes: { ghost, ghostEnd, timed, share }
+function QN.Tips(qid)
+  local own = ns.db and type(ns.db.qlTips) == "table" and ns.db.qlTips[qid]
+  local S = ns.db and ns.db.qlShared
+  local other = S and type(S.tips) == "table" and S.tips[qid]
+  if not (own or other) then return nil end
+  local out = {}
+  local function two(code) local e = other and other[code] return e and (e.n or 0) >= 2 end
+  own = own or {}
+  out.ghost = own.g or two("g") or nil
+  out.ghostEnd = own.ge or two("ge") or nil
+  if own.sh ~= nil then out.share = own.sh
+  elseif two("sh") then out.share = true
+  elseif two("ns") then out.share = false end
+  out.timed = own.t
+  if not out.timed and other then
+    for code, e in pairs(other) do
+      local secs = tonumber(code:match("^t(%d+)$"))
+      if secs and (e.n or 0) >= 2 then out.timed = secs end
+    end
+  end
+  return out
 end
 
 ---------------------------------------------------------------------------
@@ -325,8 +425,11 @@ local function onDetail()
   if not qid or qid == 0 then detail = nil return end
   local kind, id, name = questUnit()
   local place, inside = here()
+  -- compartida por otro jugador: quien la ofrece no dice dónde empieza
+  local g = Call(UnitGUID, "questnpc")
+  local shared = Call(UnitIsPlayer, "questnpc") or (type(g) == "string" and g:find("^Player%-") ~= nil)
   detail = { qid = qid, kind = kind, id = id, name = name, place = place, inside = inside,
-    title = Call(GetTitleText) }
+    title = Call(GetTitleText), ghost = ghost(), shared = shared and true or nil }
   saveRewards(qid, readRewards(qid, false))
 end
 
@@ -335,13 +438,16 @@ local function onAccepted(a, b)
   local qid = tonumber(b) or tonumber(a)
   if not qid then return end
   local d = (detail and detail.qid == qid) and detail or nil
+  learnTipsOnAccept(qid, d and d.ghost)
   local _, _, header = logEntry(qid)
   local mid = (d and d.inside) or ns.CurrentInstance() or mapByName(header) or knownMap(qid)
   if not learnable(mid, "quests") then detail = nil return end
   local q = questOf(mid, qid, true)
   fill(q, qid)
   if d and d.title and not q.title then q.title = d.title end
-  if d and d.kind then
+  if d and d.shared then
+    -- compartida por un jugador: q.start se queda como estaba
+  elseif d and d.kind then
     q.start = { kind = d.kind, id = d.id, name = d.name, i = d.place.i, w = d.place.w }
   elseif d then
     q.start = q.start or { kind = "item", id = 0 }
@@ -355,7 +461,7 @@ local function onComplete()
   local qid = Call(GetQuestID)
   if not qid or qid == 0 then completing = nil return end
   local kind, id, name = questUnit()
-  completing = { qid = qid, kind = kind, id = id, name = name, place = (here()) }
+  completing = { qid = qid, kind = kind, id = id, name = name, place = (here()), ghost = ghost() }
   saveRewards(qid, readRewards(qid, false))
 end
 
@@ -364,6 +470,7 @@ local function onTurnedIn(qid)
   local c = completing
   completing = nil
   if not qid then return end
+  if c and c.qid == qid and c.ghost then learnTip(qid, "ge") end
   local mid = knownMap(qid)
   if not mid then return end
   local q = questOf(mid, qid)
@@ -471,35 +578,28 @@ local function onLootOpened()
     local link = Call(GetLootSlotLink, slot)
     local item = type(link) == "string" and tonumber(link:match("item:(%d+)"))
     local srcs = { pcall(GetLootSourceInfo, slot) }
-    if item and srcs[1] then
-      local q = quality(slot, link)
+    if srcs[1] then
+      -- la ranura de monedas no tiene enlace (item = nil), pero su cadáver cuenta igual
+      local q = item and quality(slot, link)
       for k = 2, #srcs, 2 do
         local guid = ns.Plain(srcs[k])
         local kind, npc = npcOf(guid)
         if kind == "npc" and (not corpses[guid] or fresh[guid]) then
           local enc = bossNpc[npc] or known[npc]
           local key = enc and ("e" .. enc) or ("n" .. npc)
-          if q >= (enc and BOSS_Q or TRASH_Q) then
-            local e = LM[key]
-            if not e then
-              e = { k = 0, items = {} }; LM[key] = e
-            end
-            if not fresh[guid] then
-              fresh[guid] = key
-              e.k = e.k + 1
-              if not enc and not e.name then e.name = nameOfGuid(guid) end
-              toOutbox(mid, key, 1, nil, not enc and e.name or nil)
-            end
-            e.items[item] = (e.items[item] or 0) + 1
-            toOutbox(mid, key, 0, item)
-            any = true
-          elseif not fresh[guid] then
-            -- sin nada que guardar: el cadáver cuenta igual para la probabilidad
-            local e = LM[key]
+          local e = LM[key]
+          if not fresh[guid] then
+            -- cada cadáver cuenta una vez para la probabilidad, suelte lo que suelte
             if not e then e = { k = 0, items = {} }; LM[key] = e end
             fresh[guid] = key
             e.k = e.k + 1
-            toOutbox(mid, key, 1)
+            if not enc and not e.name then e.name = nameOfGuid(guid) end
+            toOutbox(mid, key, 1, nil, not enc and e.name or nil)
+          end
+          if item and q >= (enc and BOSS_Q or TRASH_Q) then
+            e.items[item] = (e.items[item] or 0) + 1
+            toOutbox(mid, key, 0, item)
+            any = true
           end
         end
       end
@@ -577,6 +677,21 @@ function QN.OnShared(text, src)
     end
     e.start = e.start or parsePlace(st, sname)
     e.finish = e.finish or parsePlace(fi, fname)
+  elseif kind == "T:" then
+    local qid, code = text:match("^T:(%d+):(%w+)$")
+    qid = tonumber(qid)
+    if not (qid and qid > 0 and qid < 1e7 and code) then return false end
+    local secs = tonumber(code:match("^t(%d+)$"))
+    if not (TIP_CODES[code] or (secs and secs > 0 and secs <= 86400)) then return false end
+    S.tips = S.tips or {}
+    local e = S.tips[qid]
+    if not e then
+      if count(S.tips) >= MAX_TIP_Q then return false end
+      e = {}; S.tips[qid] = e
+    end
+    local c = e[code]
+    if not c then c = { src = {}, n = 0 }; e[code] = c end
+    if not c.src[src] and c.n < MAX_SRC then c.src[src] = true; c.n = c.n + 1 end
   elseif kind == "O:" then
     local mid, qid, x, y, z = text:match("^O:(%d+):(%d+):(%-?%d+):(%-?%d+):(%-?%d+)$")
     mid, qid = tonumber(mid), tonumber(qid)

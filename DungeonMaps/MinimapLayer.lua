@@ -75,7 +75,7 @@ local function onUpdate()
   canvas.frame:Show()
   holder.backdrop:Show()
 
-  local radius = Call(C_Minimap.GetViewRadius) or 150
+  local radius = Call(C_Minimap and C_Minimap.GetViewRadius) or 150
   local w = holder:GetWidth()
   canvas.scale = (w / 2) / radius
   canvas.ox, canvas.oy = x, y
@@ -83,7 +83,7 @@ local function onUpdate()
   canvas.alpha = ns.db.miniAlpha or 0.9
   canvas.rot = (rotating and heading) or 0
   canvas:Layout()
-  ns.ZoneLayer.Draw("mini", canvas, x, y, z)
+  ns.ZoneLayer.Draw("mini", canvas, x, y, z, not minimapIsSquare())
   ns.Bosses.Draw("mini", holder, canvas, holder:GetFrameLevel() + 3, not minimapIsSquare())
   ns.QuestLoot.Draw("mini", holder, canvas, holder:GetFrameLevel() + 4, not minimapIsSquare())
   ns.Allies.Draw("mini", holder, canvas, (not minimapIsSquare()) and mask or nil)

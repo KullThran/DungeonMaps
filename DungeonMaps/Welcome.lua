@@ -10,8 +10,10 @@ local T = ns.T
 local W = {}
 ns.Welcome = W
 
+-- el alto sale del texto (cada idioma ocupa distinto); si no cabe en la pantalla, se encoge
 local WIDTH, HEIGHT = 680, 880
-local NOTICE_W, NOTICE_H = 440, 360
+local NOTICE_W, NOTICE_H = 480, 360
+local LOGO_OUT = 62   -- lo que el logo asoma por encima del borde
 -- versión del texto de la casilla de compartir: 2 = jefes, misiones y botín. Quien vio la 1
 -- (solo jefes) ve el aviso una vez más y, mientras, solo se comparten jefes
 W.NOTICE_VERSION = 2
@@ -92,9 +94,11 @@ local function build()
   intro:SetSpacing(3)
   intro:SetText(T("welcome_intro"))
 
-  -- tres apartados con su cabecera, en una columna centrada
+  -- tres apartados con su cabecera, en una columna centrada, bajo la entradilla (que ocupa más o
+  -- menos líneas según el idioma)
+  local bodyTop = math.ceil(126 + (title:GetStringHeight() or 30) + 10 + (intro:GetStringHeight() or 40) + 22)
   local body = CreateFrame("Frame", nil, f)
-  body:SetPoint("TOPLEFT", 60, -214)
+  body:SetPoint("TOPLEFT", 60, -bodyTop)
   body:SetPoint("BOTTOMRIGHT", -60, 70)
   local col = UI.column(body, 0, WIDTH - 120)
   col:Header(T("welcome_how_title"))
@@ -109,6 +113,11 @@ local function build()
   col:Check(T("share_check"), nil, function() return ns.db.shareBosses ~= false end,
     function(v) ns.Contribute.SetSharing(v) end)
   col:Text(T("share_note"), UI.INK)
+  -- la ventana, tan alta como su contenido más los botones de abajo
+  local h = math.ceil(bodyTop + col.y + 84)
+  f:SetHeight(h)
+  if f.FitBackdrop then f.FitBackdrop() end
+  W._fit = { top = bodyTop, body = col.y, height = h }
 
   local ok = UI.button(f, T("welcome_ok"), close, 200)
   ok:SetPoint("BOTTOMRIGHT", f, "BOTTOM", -8, 26)
@@ -119,8 +128,18 @@ local function build()
   atlas:SetPoint("BOTTOMLEFT", f, "BOTTOM", 8, 26)
 end
 
+-- encoge una ventana (con lo que asome por arriba) si no cabe en la pantalla
+local function fitScreen(f, extra)
+  local sh = UIParent and UIParent.GetHeight and UIParent:GetHeight()
+  local h = (f:GetHeight() or 0) + (extra or 0)
+  if type(sh) == "number" and sh > 0 and h > 0 then
+    f:SetScale(math.min(1, sh * 0.94 / h))
+  end
+end
+
 function W.Show()
   if not frame then build() end
+  fitScreen(frame, LOGO_OUT)
   frame:Show()
 end
 
@@ -167,8 +186,13 @@ local function buildNotice()
   col:Check(T("share_check"), nil, function() return ns.db.shareBosses ~= false end,
     function(v) ns.Contribute.SetSharing(v) end)
   col:Text(T("share_note"), UI.INK)
+  local h = math.ceil(24 + col.y + 70)
+  f:SetHeight(h)
+  if f.FitBackdrop then f.FitBackdrop() end
+  W._noticeFit = { body = col.y, height = h }
   local ok = UI.button(f, T("welcome_ok"), function() f:Hide() end, 200)
   ok:SetPoint("BOTTOM", f, "BOTTOM", 0, 22)
+  fitScreen(f)
 end
 
 local function noticeSeen()

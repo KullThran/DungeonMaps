@@ -11,8 +11,9 @@ local A = {}
 ns.Atlas = A
 
 local SIDE = 250            -- ancho del índice
+local SEARCH_W = SIDE - 30  -- el buscador, con el botón de plegar el índice a su derecha
 local GAP = 16              -- separación entre índice y panel derecho
-local CARD_H, CARD_GAP = 30, 2   -- filas del índice: solo el nombre (las imágenes van en la galería)
+local CARD_H, CARD_GAP = 32, 3   -- filas del índice: solo el nombre (las imágenes van en la galería)
 local HEAD_H = 26
 local GCARD_W, GCARD_IMG, GCARD_H, GCARD_GAP = 218, 112, 142, 12
 local LOCK_ART = "groupfinder-icon-lock"
@@ -31,6 +32,9 @@ local selected
 local canvas, mapArea, marker, arrow, scaleBar, scaleText, mapTitle, mapSub
 local maq, compass, hintText -- maqueta 3D (Maqueta.lua), rosa de los vientos y ayuda del ratón
 local bossList
+local listToggle, listTools -- plegar el índice (db.atlasListHidden): su botón y el buscador con los filtros
+-- el índice de texto va plegado salvo que lo despliegues (db.atlasListHidden == false)
+local function listHidden() return not (ns.db and ns.db.atlasListHidden == false) end
 local drawer, drawerMode    -- panel de misiones y botín (QuestLoot.lua): "quests", "loot" o nil
 local foot = {}
 local trail, trailDots = {}, {}
@@ -95,19 +99,25 @@ local function setPreview(tex, id)
   end
 end
 
--- pantalla de carga de la instancia (Data/LoadScreens.lua), recortada por el centro para llenar
+-- pantalla de carga de la instancia (Data/LoadScreens.lua), recortada por el centro de su parte con
+-- dibujo (sin el logo de World of Warcraft, la barra de pergamino ni las franjas vacías) para llenar
 -- w x h sin deformarla; false si no tiene
+local FULL_ART = { 0, 0, 1, 1 }
 local function setLoadScreen(tex, id, w, h)
   local ls = ns.LoadScreens and ns.LoadScreens[id]
   if not ls then return false end
   tex:SetTexture(ls[1])
-  local img, box = ls[2] or 16 / 9, w / h
+  local r = type(ls[3]) == "table" and ls[3] or FULL_ART
+  local rw, rh = r[3] - r[1], r[4] - r[2]
+  local img, box = (ls[2] or 16 / 9) * rw / rh, w / h   -- proporción de la parte con dibujo
   if box > img then
-    local f = img / box
-    tex:SetTexCoord(0, 1, (1 - f) / 2, (1 + f) / 2)
+    local f = rh * img / box
+    local v0 = r[2] + (rh - f) / 2
+    tex:SetTexCoord(r[1], r[3], v0, v0 + f)
   else
-    local f = box / img
-    tex:SetTexCoord((1 - f) / 2, (1 + f) / 2, 0, 1)
+    local f = rw * box / img
+    local u0 = r[1] + (rw - f) / 2
+    tex:SetTexCoord(u0, u0 + f, r[2], r[4])
   end
   tex:SetVertexColor(1, 1, 1)
   return true
@@ -125,30 +135,6 @@ local function fade(parent, layer, orient, a1, a2)
   return t
 end
 
--- botón de piedra con texto cambiable
-local function plateButton(parent, onClick)
-  local b = CreateFrame("Button", nil, parent)
-  b:SetHeight(28)
-  local plate = UI.threeSlice(b, 128, 12, 10)
-  plate.Row(192)
-  local fs = UI.label(b, 12, UI.INK)
-  fs:SetPoint("CENTER")
-  function b:SetLabel(text)
-    fs:SetText(text)
-    self:SetWidth(math.max(96, (fs:GetStringWidth() or 60) + 32))
-  end
-  -- encendido: queda en ámbar (pestañas de misiones y botín)
-  function b:SetActive(on)
-    self.active = on and true or false
-    plate.Row(on and 224 or 192)
-    fs:SetTextColor(unpack(on and UI.AMBER or UI.INK))
-  end
-  b:SetScript("OnEnter", function() plate.Row(224); fs:SetTextColor(unpack(UI.AMBER)) end)
-  b:SetScript("OnLeave", function(self) if not self.active then plate.Row(192); fs:SetTextColor(unpack(UI.INK)) end end)
-  b:SetScript("OnClick", function() UI.click(); onClick() end)
-  return b
-end
-
 -- Botón de Forever (common-button-tertiary-*-c60, partido en tres para estirarlo) con un icono del
 -- micromenú a la izquierda y el texto en Friz Quadrata con sombra. Misiones y botín.
 local TERTIARY = { normal = "common-button-tertiary-normal-c60", hover = "common-button-tertiary-hover-c60",
@@ -164,6 +150,40 @@ local function sliceAtlas(tex, name, part)
   tex:SetTexCoord(l, r, info.topTexCoord, info.bottomTexCoord)
   return true
 end
+
+-- Pieza de Forever estirada a lo ancho en tres partes: los extremos (frac del ancho de la pieza)
+-- conservan su forma, el centro se estira. o.Set(nombre) cambia de pieza (normal, encima, elegida);
+-- false si el addon no la trae.
+local function hslice(f, frac, layer, sub)
+  local L = f:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 0)
+  local C = f:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 0)
+  local R = f:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 0)
+  L:SetPoint("TOPLEFT"); L:SetPoint("BOTTOMLEFT")
+  R:SetPoint("TOPRIGHT"); R:SetPoint("BOTTOMRIGHT")
+  C:SetPoint("TOPLEFT", L, "TOPRIGHT"); C:SetPoint("BOTTOMRIGHT", R, "BOTTOMLEFT")
+  local o = { L = L, C = C, R = R }
+  function o.Set(name)
+    local info = ns.ForeverArtInfo(name)
+    if not info then L:Hide(); C:Hide(); R:Hide() return false end
+    local h = f:GetHeight() or 0
+    if h <= 0 then h = info.height end
+    local cap = math.max(2, math.floor(info.width * frac * h / info.height + 0.5))
+    L:SetWidth(cap); R:SetWidth(cap)
+    ns.SetForeverArtPart(L, name, 0, 0, frac, 1)
+    ns.SetForeverArtPart(C, name, frac, 0, 1 - frac, 1)
+    ns.SetForeverArtPart(R, name, 1 - frac, 0, 1, 1)
+    L:Show(); C:Show(); R:Show()
+    return true
+  end
+  function o.SetShown(on) L:SetShown(on); C:SetShown(on); R:SetShown(on) end
+  return o
+end
+
+-- filas del índice, filtros y buscador: las piezas de las listas de Forever
+local LIST_ART = { normal = "common-button-list-small-c60", hover = "common-button-list-small-hover-c60",
+  selected = "common-button-list-small-selected-c60" }
+local CHIP_ART = { normal = "common-button-tertiary-normal-small-c60", hover = "common-button-tertiary-hover-small-c60",
+  selected = "common-button-tertiary-selected-small-c60", pressed = "common-button-tertiary-pressed-small-c60" }
 
 -- icono: un atlas, o { atlas, {x0, y0, x1, y1} recorte en fracciones, archivo de respaldo }
 local function setIcon(tex, spec)
@@ -185,8 +205,13 @@ end
 local LOOT_ICON = { "cursor_lootall_128", { 0.19, 0.19, 0.97, 0.97 }, "Interface\\CURSOR\\LootAll" }
 local QUEST_ICON = "questlog-up-c60"
 
-local function foreverButton(parent, iconAtlas, onClick)
-  local H = 36
+-- opts: { h = alto, font = tamaño del texto, min = ancho mínimo, icon = lado del icono o
+-- iconW/iconH } (sin opts, los de Misiones y Botín). b:SetCompact(true) deja solo el icono (el
+-- texto sale al pasar el ratón), para cuando la fila no cabe.
+local function foreverButton(parent, iconAtlas, onClick, opts)
+  opts = opts or {}
+  local H = opts.h or 36
+  local IW, IH = opts.iconW or opts.icon or 26, opts.iconH or opts.icon or 26
   local b = CreateFrame("Button", nil, parent)
   b:SetHeight(H)
   local L = b:CreateTexture(nil, "BACKGROUND")
@@ -212,33 +237,73 @@ local function foreverButton(parent, iconAtlas, onClick)
     end
   end
   local icon = b:CreateTexture(nil, "ARTWORK")
-  icon:SetSize(26, 26)
+  icon:SetSize(IW, IH)
   icon:SetPoint("LEFT", 10, 0)
-  local hasIcon = setIcon(icon, iconAtlas)
+  local hasIcon = iconAtlas and setIcon(icon, iconAtlas) or false
   icon:SetShown(hasIcon and true or false)
   local fs = b:CreateFontString(nil, "OVERLAY")
-  fs:SetFont(ns.FONT_TEXT or "Fonts\\FRIZQT__.TTF", 15, "")
+  fs:SetFont(ns.FONT_TEXT or "Fonts\\FRIZQT__.TTF", opts.font or 15, "")
   fs:SetShadowOffset(1, -1)
   fs:SetShadowColor(0, 0, 0, 1)
-  fs:SetPoint("LEFT", hasIcon and icon or b, hasIcon and "RIGHT" or "LEFT", hasIcon and 6 or 14, 0)
+  if hasIcon then fs:SetPoint("LEFT", icon, "RIGHT", 6, 0) else fs:SetPoint("CENTER", 0, 1) end
+  if fs.SetWordWrap then fs:SetWordWrap(false) end
   fs:SetTextColor(unpack(UI.GOLD or { 1, 0.82, 0 }))
+  b.icon = icon
+  function b:Fit()
+    local w
+    if self.compact and hasIcon then
+      w = 20 + IW
+    else
+      local tw = fs:GetStringWidth() or 60
+      w = math.max(opts.min or 110, hasIcon and (10 + IW + 6 + tw + 16) or (tw + 32))
+    end
+    fs:SetShown(not (self.compact and hasIcon))
+    self:SetWidth(w)
+  end
   function b:SetLabel(text)
     fs:SetText(text)
-    self:SetWidth(math.max(110, (fs:GetStringWidth() or 60) + (hasIcon and 54 or 28) + 12))
+    self.label = text
+    self:Fit()
+  end
+  function b:SetCompact(on)
+    on = on and hasIcon and true or false
+    if self.compact ~= on then self.compact = on; self:Fit() end
   end
   function b:SetActive(on)
     self.active = on and true or false
     look(on and "selected" or "normal")
     if on then fs:SetTextColor(1, 1, 1) else fs:SetTextColor(unpack(UI.GOLD or { 1, 0.82, 0 })) end
   end
-  b:SetScript("OnEnter", function(self) if not self.active then look("hover") end end)
-  b:SetScript("OnLeave", function(self) look(self.active and "selected" or "normal") end)
+  b:SetScript("OnEnter", function(self)
+    if not self.active then look("hover") end
+    -- solo con el icono, el texto sale en la ayuda
+    if self.compact and self.label and GameTooltip then
+      GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+      GameTooltip:SetText(self.label, 1, 0.82, 0)
+      GameTooltip:Show()
+    end
+  end)
+  b:SetScript("OnLeave", function(self)
+    look(self.active and "selected" or "normal")
+    if self.compact and GameTooltip then GameTooltip:Hide() end
+  end)
   b:SetScript("OnMouseDown", function() look("pressed") end)
   b:SetScript("OnMouseUp", function(self) look(self.active and "selected" or "normal") end)
   b:SetScript("OnClick", function() UI.click(); onClick() end)
   look("normal")
   return b
 end
+
+-- botones de la barra de encima del plano: el mismo botón de Forever, sin icono y más bajo
+local ROW_H = 30
+local ROW_Y = -44          -- la barra de botones, bajo el nombre y el estado
+local MAP_TOP = ROW_Y - ROW_H - 6
+local TITLE_INSET = 36     -- a los lados del nombre (cabe el botón de volver a mostrar el índice)
+local function plateButton(parent, onClick)
+  return foreverButton(parent, nil, onClick, { h = ROW_H, font = 13, min = 64 })
+end
+-- la flecha dorada de Forever para volver a la galería
+local BACK_ICON = "mode-selection-arrow-left-c60"
 
 -- Panel con desplazamiento vertical: rueda, barra fina de ámbar que se puede arrastrar.
 local function scrollPanel(parent)
@@ -301,6 +366,12 @@ local function scrollPanel(parent)
   return o
 end
 
+-- el mismo panel con desplazamiento para otras pestañas (Tiers.lua)
+function A.ScrollPanel(parent)
+  UI = UI or ns.UI
+  return scrollPanel(parent)
+end
+
 -- instancia que no consta en Forever (Data/LoadScreens.lua, ns.ForeverConfirmed)
 local function unconfirmed(id) return ns.ForeverConfirmed and not ns.ForeverConfirmed[id] or false end
 
@@ -347,11 +418,23 @@ local hereID
 local function paintCard(e)
   local c = e.card
   if not c then return end
+  local nQuests = ns.QuestLoot.Count(e.id)
+  local hasQuests = nQuests > 0
+  if c.quests then c.quests:SetShown(hasQuests) end
+  if e.gcard and e.gcard.quests then
+    e.gcard.quests:SetShown(hasQuests)
+    if e.gcard.qnum then e.gcard.qnum:SetText(hasQuests and (nQuests == 1 and T("gal_quest") or T("gal_quests", nQuests)) or "") end
+  end
   local on, here = selected == e.id, hereID == e.id
-  c.bar:SetShown(on or c.hover)
-  c.bar:SetAlpha(on and 1 or 0.5)
+  if c.plate then
+    if not c.plate.Set(on and LIST_ART.selected or (c.hover and LIST_ART.hover) or LIST_ART.normal) then
+      c.plate.SetShown(false)
+      c.bar:SetShown(on or c.hover)
+      c.bar:SetAlpha(on and 1 or 0.5)
+    end
+  end
   local soft = e.locked and not (on or c.hover)
-  c.name:SetTextColor(unpack((on or c.hover) and UI.AMBER or (soft and UI.INK_SOFT or UI.INK)))
+  c.name:SetTextColor(unpack(on and { 1, 1, 1 } or (c.hover and UI.AMBER) or (soft and UI.INK_SOFT or UI.INK)))
   c.here:SetShown(here)
   if e.gcard then
     local g = e.gcard
@@ -361,16 +444,50 @@ local function paintCard(e)
   end
 end
 
--- fila del índice: solo el nombre (las imágenes están en la galería), la franja de selección de
--- las opciones de Forever, "aquí" si estás dentro y el candado si no consta en Forever
+-- botón de misiones de una instancia (índice y galería): despliega la lista de sus misiones
+local function questsButton(parent, e, size)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(size, size)
+  b.icon = b:CreateTexture(nil, "ARTWORK")
+  b.icon:SetAllPoints()
+  setIcon(b.icon, QUEST_ICON)
+  b.hl = b:CreateTexture(nil, "HIGHLIGHT")
+  b.hl:SetAllPoints()
+  setIcon(b.hl, QUEST_ICON)
+  b.hl:SetBlendMode("ADD")
+  -- el número se cuenta al pasar el ratón (cambia con la clase de más de las opciones)
+  b:SetScript("OnEnter", function(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(T("ql_menu_title", e.name), UI.AMBER[1], UI.AMBER[2], UI.AMBER[3])
+    GameTooltip:AddLine(T("ql_menu_tip", ns.QuestLoot.Count(e.id)), 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  b:SetScript("OnClick", function(self)
+    UI.click()
+    ns.QuestLoot.QuestMenu(self, e.id, function(qid) A.OpenQuest(e.id, qid) end)
+  end)
+  b:SetShown(ns.QuestLoot.Count(e.id) > 0)
+  return b
+end
+
+-- fila del índice: solo el nombre (las imágenes están en la galería), en el botón de lista de
+-- Forever (normal, encima y elegido); "aquí" si estás dentro, el candado si no consta en Forever
+-- y el libro de misiones si tiene misiones, que despliega su lista
 local function buildCard(parent, e)
   local c = CreateFrame("Button", nil, parent)
   c:SetSize(SIDE - 12, CARD_H)
-  c.bar = c:CreateTexture(nil, "BACKGROUND")
+  c.plate = hslice(c, 0.06)
+  c.hover = false
+  c.bar = c:CreateTexture(nil, "BACKGROUND", nil, 1)
   c.bar:SetAllPoints()
   if not ns.SetForeverArt(c.bar, "options_list_hover-c60") then c.bar:SetColorTexture(0.95, 0.78, 0.4, 0.16) end
   c.bar:Hide()
-  local right = -8
+  local right = -6
+  c.quests = questsButton(c, e, 22)
+  c.quests:SetPoint("RIGHT", right, 0)
+  if c.quests:IsShown() then right = right - 24 end
   if e.locked then
     local lock = lockIcon(c, "OVERLAY", 16)
     lock:SetPoint("RIGHT", right, 0)
@@ -397,9 +514,11 @@ end
 local function buildGalleryCard(parent, e)
   local g = CreateFrame("Button", nil, parent)
   g:SetSize(GCARD_W, GCARD_H)
+  g.hover = false
   local img = g:CreateTexture(nil, "ARTWORK")
   img:SetSize(GCARD_W, GCARD_IMG)
   img:SetPoint("TOP")
+  g.img = img
   -- la pantalla de carga y, en la esquina, la planta
   if setLoadScreen(img, e.id, GCARD_W, GCARD_IMG) then
     local inset = g:CreateTexture(nil, "ARTWORK", nil, 2)
@@ -439,6 +558,31 @@ local function buildGalleryCard(parent, e)
     badge:SetPoint("TOPLEFT", img, "TOPLEFT", 6, -6)
     lockTooltip(g)
   end
+  -- el libro de misiones abajo a la izquierda, sobre un velo para que se vea en cualquier imagen
+  g.quests = questsButton(g, e, 30)
+  g.quests:SetFrameLevel((frameF:GetFrameLevel() or 1) + 2)
+  g.quests:SetPoint("BOTTOMLEFT", img, "BOTTOMLEFT", 4, 4)
+  local disc = circle(g.quests, "BACKGROUND", 34, 0, 0, 0, 0.6)
+  disc:SetPoint("CENTER")
+  local ring = g.quests:CreateTexture(nil, "OVERLAY")
+  ring:SetSize(40, 40)
+  ring:SetPoint("CENTER")
+  if not ns.SetForeverArt(ring, "talents-main-ring-c60") then ring:Hide() end
+  -- y a su derecha cuántas misiones tiene («14 misiones»), sobre un difuminado oscuro que se pierde en la imagen
+  g.qnum = g.quests:CreateFontString(nil, "OVERLAY")
+  g.qnum:SetFont(ns.FONT_TEXT, 13, "OUTLINE")
+  g.qnum:SetShadowOffset(1, -1)
+  g.qnum:SetShadowColor(0, 0, 0, 1)
+  g.qnum:SetTextColor(1, 0.90, 0.62)
+  g.qnum:SetPoint("LEFT", g.quests, "RIGHT", 5, 0)
+  -- Media/SoftShadow: una mancha negra ovalada de bordes difuminados (128x64)
+  local fade = g.quests:CreateTexture(nil, "BACKGROUND", nil, -1)
+  fade:SetTexture("Interface\\AddOns\\DungeonMaps\\Media\\SoftShadow")
+  fade:SetVertexColor(1, 1, 1, 0.85)
+  fade:SetHeight(34)
+  fade:SetPoint("LEFT", g.quests, "CENTER", -6, 0)
+  fade:SetPoint("RIGHT", g.qnum, "RIGHT", 16, 0)
+  g.qfade = fade
   g:SetScript("OnEnter", function() g.hover = true; paintCard(e) end)
   g:SetScript("OnLeave", function() g.hover = false; paintCard(e) end)
   g:SetScript("OnClick", function() UI.click(); A.Select(e.id) end)
@@ -497,8 +641,9 @@ local function layoutList()
   list.SetContentHeight(y)
   list.empty:SetShown(y == 0)
 
-  -- galería
-  local cols = 3
+  -- galería: tantas columnas como quepan (más con el índice plegado)
+  local gw = gallery.root and gallery.root:GetWidth() or 0
+  local cols = (gw and gw > 0) and math.max(1, math.floor((gw - 10 + GCARD_GAP) / (GCARD_W + GCARD_GAP))) or 3
   local gy, col = 0, 0
   lastKind = nil
   for _, e in ipairs(entries) do
@@ -529,15 +674,26 @@ end
 
 local function buildSearch(parent)
   local box = CreateFrame("EditBox", "DungeonMapsAtlasSearch", parent)
-  box:SetSize(SIDE, 28)
+  box:SetSize(SEARCH_W, 28)
   box:SetPoint("TOPLEFT")
   box:SetAutoFocus(false)
   box:SetFont(ns.FONT_TEXT, 12, "")
   box:SetTextColor(unpack(UI.INK))
   box:SetTextInsets(28, 10, 0, 0)
   box:SetMaxLetters(40)
-  local plate = UI.threeSlice(box, 0, 12, 10)
-  plate.Row(192)
+  -- el marco del buscador de Forever (izquierda, centro y derecha); sin él, la placa de siempre
+  local bl, bm, br = box:CreateTexture(nil, "BACKGROUND"), box:CreateTexture(nil, "BACKGROUND"), box:CreateTexture(nil, "BACKGROUND")
+  if ns.SetForeverArt(bl, "common-search-border-left-c60") and ns.SetForeverArt(bm, "common-search-border-middle-c60")
+      and ns.SetForeverArt(br, "common-search-border-right-c60") then
+    local cap = math.floor(16 * 28 / 40 + 0.5)
+    bl:SetPoint("TOPLEFT"); bl:SetPoint("BOTTOMLEFT"); bl:SetWidth(cap)
+    br:SetPoint("TOPRIGHT"); br:SetPoint("BOTTOMRIGHT"); br:SetWidth(cap)
+    bm:SetPoint("TOPLEFT", bl, "TOPRIGHT"); bm:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT")
+  else
+    bl:Hide(); bm:Hide(); br:Hide()
+    local plate = UI.threeSlice(box, 0, 12, 10)
+    plate.Row(192)
+  end
   -- lupa dibujada: aro y mango
   local lens = circle(box, "OVERLAY", 11, UI.AMBER[1], UI.AMBER[2], UI.AMBER[3], 0.9)
   lens:SetPoint("LEFT", 9, 1)
@@ -590,18 +746,29 @@ local function buildChips(parent, below)
   for _, f in ipairs(FILTERS) do
     local b = CreateFrame("Button", nil, parent)
     b:SetHeight(24)
-    local plate = UI.threeSlice(b, 128, 12, 8)
+    -- el botón pequeño de Forever (normal, encima, pulsado y elegido); sin él, la placa de siempre
+    local art = hslice(b, 0.15)
+    local plate
+    if not art.Set(CHIP_ART.normal) then
+      plate = UI.threeSlice(b, 128, 12, 8)
+    end
     local fs = UI.label(b, 11, UI.INK_SOFT)
-    fs:SetPoint("CENTER")
+    fs:SetPoint("CENTER", 0, 1)
     fs:SetText(T(f.key))
-    b:SetWidth((fs:GetStringWidth() or 40) + 22)
+    b:SetWidth((fs:GetStringWidth() or 40) + 24)
     function b.Paint()
       local on = filter == f.id
-      plate.Row(on and 64 or (b.hover and 32 or 0))
-      fs:SetTextColor(unpack((on or b.hover) and UI.AMBER or UI.INK_SOFT))
+      if plate then
+        plate.Row(on and 64 or (b.hover and 32 or 0))
+      else
+        art.Set((b.down and CHIP_ART.pressed) or (on and CHIP_ART.selected) or (b.hover and CHIP_ART.hover) or CHIP_ART.normal)
+      end
+      fs:SetTextColor(unpack((on and { 1, 1, 1 }) or (b.hover and UI.AMBER) or UI.GOLD or UI.INK_SOFT))
     end
     b:SetScript("OnEnter", function() b.hover = true; b.Paint() end)
-    b:SetScript("OnLeave", function() b.hover = false; b.Paint() end)
+    b:SetScript("OnLeave", function() b.hover = false; b.down = false; b.Paint() end)
+    b:SetScript("OnMouseDown", function() b.down = true; b.Paint() end)
+    b:SetScript("OnMouseUp", function() b.down = false; b.Paint() end)
     b:SetScript("OnClick", function()
       UI.click()
       filter = f.id
@@ -626,60 +793,96 @@ end
 ---------------------------------------------------------------------------
 -- Visor del mapa (derecha)
 ---------------------------------------------------------------------------
+-- rosa de los vientos: esfera de pergamino con bisel de latón y la rosa dorada del logo
+-- (Media/MapCompass.tga, tools/make_map_compass.py)
+local COMPASS = "Interface\\AddOns\\DungeonMaps\\Media\\MapCompass"
+local COMPASS_SIZE = 78
 local function buildCompass(parent)
   local c = CreateFrame("Frame", nil, parent)
-  c:SetSize(64, 64)
-  c:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -14, 14)
+  c:SetSize(COMPASS_SIZE, COMPASS_SIZE)
+  c:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -12, 12)
   c:SetFrameLevel(parent:GetFrameLevel() + OVER + 6)
-  local function spoke(ang, len, thick, red)
-    local l = c:CreateLine(nil, "OVERLAY")
-    local col = red and { 0.9, 0.2, 0.15 } or ns.PAPER
-    l:SetColorTexture(col[1], col[2], col[3], 0.9)
-    l:SetThickness(thick)
-    l:SetStartPoint("CENTER", c, 0, 0)
-    l:SetEndPoint("CENTER", c, math.sin(ang) * len, math.cos(ang) * len)
-  end
-  for k = 0, 7 do
-    local ang = k * math.pi / 4
-    local cardinal = k % 2 == 0
-    spoke(ang, cardinal and 26 or 14, cardinal and 2 or 1, k == 0)
-  end
-  local hub = circle(c, "OVERLAY", 7, ns.PAPER[1], ns.PAPER[2], ns.PAPER[3], 1)
-  hub:SetPoint("CENTER")
-  local n = UI.label(c, 13, ns.PAPER, ns.FONT_TITLE)
-  n:SetPoint("BOTTOM", c, "TOP", 0, -2)
-  n:SetText("N")
+  local t = c:CreateTexture(nil, "OVERLAY")
+  t:SetAllPoints()
+  t:SetTexture(COMPASS)
+  c.tex = t
   return c
 end
 
+-- escala gráfica: placa oscura con filo de bronce, una regla de cuatro tramos (pergamino y bronce)
+-- con sus marcas, el 0 a la izquierda y la distancia total a la derecha
+local PARCH = { 0.93, 0.85, 0.66 }
+local DARK_BRONZE = { 0.36, 0.25, 0.10 }
+local SCALE_PAD = 10
 local function buildScaleBar(parent)
   local bar = CreateFrame("Frame", nil, parent)
-  bar:SetSize(120, 20)
-  bar:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 16, 14)
+  bar:SetSize(150, 36)
+  bar:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 12, 12)
   bar:SetFrameLevel(parent:GetFrameLevel() + OVER + 6)
-  bar.segments = {}
+  local bg = solid(bar, "BACKGROUND", 0.03, 0.025, 0.02, 0.72)
+  bg:SetAllPoints()
+  local glow = fade(bar, "BACKGROUND", "VERTICAL", 0, 0)
+  glow:SetAllPoints()
+  if CreateColor and glow.SetGradient then
+    glow:SetGradient("VERTICAL", CreateColor(0.55, 0.40, 0.16, 0.0), CreateColor(0.55, 0.40, 0.16, 0.22))
+  else
+    glow:Hide()
+  end
+  outline(bar, BRONZE[1], BRONZE[2], BRONZE[3], 0.95, "BORDER")
+  local track = CreateFrame("Frame", nil, bar)
+  track:SetHeight(7)
+  track:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", SCALE_PAD, 8)
+  bar.track = track
+  outline(track, 0.08, 0.05, 0.02, 1, "OVERLAY")
+  bar.segments, bar.ticks = {}, {}
   for i = 1, 4 do
-    local seg = solid(bar, "OVERLAY", ns.PAPER[1], ns.PAPER[2], ns.PAPER[3], i % 2 == 1 and 0.9 or 0.3)
-    seg:SetHeight(5)
+    local col = (i % 2 == 1) and PARCH or DARK_BRONZE
+    local seg = solid(track, "ARTWORK", col[1], col[2], col[3], 1)
+    seg:SetPoint("TOP"); seg:SetPoint("BOTTOM")
     bar.segments[i] = seg
   end
-  scaleText = UI.label(bar, 11, ns.PAPER)
-  scaleText:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 8)
+  for i = 1, 5 do
+    local tk = solid(bar, "OVERLAY", PARCH[1], PARCH[2], PARCH[3], 0.95)
+    tk:SetWidth(1)
+    tk:SetHeight((i == 1 or i == 5) and 6 or 3)
+    bar.ticks[i] = tk
+  end
+  bar.zero = UI.label(bar, 10, PARCH)
+  bar.zero:SetPoint("BOTTOMLEFT", track, "TOPLEFT", -2, 5)
+  bar.zero:SetText("0")
+  scaleText = UI.label(bar, 11, PARCH)
+  scaleText:SetPoint("BOTTOMRIGHT", track, "TOPRIGHT", 2, 5)
+  scaleText:SetJustifyH("RIGHT")
   return bar
 end
 
 local NICE = { 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000 }
 local function updateScaleBar()
-  local target = 110 / canvas.scale
+  -- la regla más corta de las redondas que mida al menos ~66 px y deje sitio a su texto sin
+  -- pisar el 0
   local yd = NICE[#NICE]
-  for _, v in ipairs(NICE) do if v >= target * 0.6 then yd = v break end end
+  for _, v in ipairs(NICE) do
+    scaleText:SetText(T("yards", v))
+    local need = math.max(66, (scaleText:GetStringWidth() or 60) + 22)
+    if v * canvas.scale >= need then yd = v break end
+  end
   local segW = yd * canvas.scale / 4
+  local track = scaleBar.track
+  track:SetWidth(segW * 4)
   for i, seg in ipairs(scaleBar.segments) do
     seg:ClearAllPoints()
-    seg:SetPoint("BOTTOMLEFT", scaleBar, "BOTTOMLEFT", (i - 1) * segW, 0)
+    seg:SetPoint("TOPLEFT", track, "TOPLEFT", (i - 1) * segW, 0)
+    seg:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", (i - 1) * segW, 0)
     seg:SetWidth(segW)
   end
+  for i, tk in ipairs(scaleBar.ticks) do
+    tk:ClearAllPoints()
+    tk:SetPoint("BOTTOM", track, "TOPLEFT", (i - 1) * segW, 0)
+  end
   scaleText:SetText(T("yards", yd))
+  -- la placa abarca la regla y el texto de la distancia
+  local tw = scaleText:GetStringWidth() or 60
+  scaleBar:SetWidth(math.max(segW * 4, tw + 20) + 2 * SCALE_PAD)
 end
 
 local function trailDot(i)
@@ -720,10 +923,28 @@ local function updateFooter()
   foot.loot:SetLabel(T("ql_loot"))
   foot.quests:SetActive(drawerMode == "quests")
   foot.loot:SetActive(drawerMode == "loot")
-  -- con el panel abierto, la rosa de los vientos se aparta a su izquierda
-  if compass then
-    compass:ClearAllPoints()
-    compass:SetPoint("BOTTOMRIGHT", mapArea, "BOTTOMRIGHT", drawerMode and -(drawer:GetWidth() + 4) or -14, 14)
+  -- el panel sale por la izquierda: con él abierto, la escala y "Seguirme" se apartan a su derecha
+  local lx = drawerMode and (drawer:GetWidth() + 4) or 12
+  if scaleBar then
+    scaleBar:ClearAllPoints()
+    scaleBar:SetPoint("BOTTOMLEFT", mapArea, "BOTTOMLEFT", lx, 12)
+  end
+  if foot.follow then
+    foot.follow:ClearAllPoints()
+    foot.follow:SetPoint("BOTTOMLEFT", mapArea, "BOTTOMLEFT", lx, 56)
+  end
+  -- si la barra de botones no cabe a lo ancho, botín, misiones y galería se quedan en su icono
+  local avail = viewer and viewer:GetWidth() or 0
+  local function need()
+    return foot.back:GetWidth() + foot.view:GetWidth() + foot.floors:GetWidth() + foot.trail:GetWidth() + 18
+      + foot.quests:GetWidth() + foot.loot:GetWidth() + 6 + 16
+  end
+  for _, b in ipairs({ foot.loot, foot.quests, foot.back }) do b:SetCompact(false) end
+  if avail > 0 then
+    for _, b in ipairs({ foot.loot, foot.quests, foot.back }) do
+      if need() <= avail then break end
+      b:SetCompact(true)
+    end
   end
   if compass then compass:SetShown(not is3D()) end
   if scaleBar then scaleBar:SetShown(not is3D()) end
@@ -737,17 +958,34 @@ local function toggleDrawer(mode)
   updateFooter(); A.Redraw()
 end
 
+-- el panel abierto en el botín de un jefe (clic en su icono del plano o en su retrato)
+local function showBossLoot(m)
+  if not (drawer and m and m.enc) then return end
+  UI.click()
+  drawerMode = "loot"
+  drawer:SetMap(selected)
+  drawer:ShowLoot("b" .. m.enc)
+  updateFooter(); A.Redraw()
+end
+A.ShowBossLoot = showBossLoot
+ns.Bosses.onBossClick = function(m) showBossLoot(m) end
+
 local function buildViewer(parent)
   viewer = CreateFrame("Frame", nil, parent)
   viewer:SetAllPoints()
+  -- el nombre de la instancia y su estado, arriba en el centro
   mapTitle = UI.label(viewer, 20, UI.AMBER, ns.FONT_TITLE)
-  mapTitle:SetPoint("TOPLEFT", 2, -2)
+  mapTitle:SetPoint("TOPLEFT", TITLE_INSET, -2)
+  mapTitle:SetPoint("TOPRIGHT", -TITLE_INSET, -2)
+  mapTitle:SetJustifyH("CENTER")
   mapSub = UI.label(viewer, 11, UI.INK_SOFT)
   mapSub:SetPoint("TOPLEFT", mapTitle, "BOTTOMLEFT", 0, -3)
+  mapSub:SetPoint("TOPRIGHT", mapTitle, "BOTTOMRIGHT", 0, -3)
+  mapSub:SetJustifyH("CENTER")
 
   mapArea = CreateFrame("Frame", "DungeonMapsAtlasMap", viewer)
-  mapArea:SetPoint("TOPLEFT", 0, -48)
-  mapArea:SetPoint("BOTTOMRIGHT", 0, 38)
+  mapArea:SetPoint("TOPLEFT", 0, MAP_TOP)
+  mapArea:SetPoint("BOTTOMRIGHT", 0, 0)
   mapArea:SetClipsChildren(true)
   mapArea:EnableMouse(true)
   mapArea:EnableMouseWheel(true)
@@ -764,7 +1002,8 @@ local function buildViewer(parent)
   maq.frame:SetAllPoints(mapArea)
   maq.frame:SetFrameLevel(mapArea:GetFrameLevel() + 1)
   maq.frame:Hide()
-  bossList = ns.BossList.Attach(mapArea, "paper")
+  -- los jefes, arriba a la derecha (las misiones salen por la izquierda), sin pisar la rosa
+  bossList = ns.BossList.Attach(mapArea, "paper", "right", COMPASS_SIZE + 16)
   bossList:SetFrameLevel(mapArea:GetFrameLevel() + OVER + 10)
   mapArea.dots = CreateFrame("Frame", nil, mapArea)
   mapArea.dots:SetAllPoints(mapArea)
@@ -817,9 +1056,13 @@ local function buildViewer(parent)
   mapArea:SetScript("OnMouseUp", function() dragging = nil end)
   mapArea:SetScript("OnHide", function() dragging = nil end)
 
-  foot.back = plateButton(viewer, function() A.Select(nil) end)
-  foot.back:SetLabel("« " .. T("gallery"))
-  foot.back:SetPoint("BOTTOMLEFT", 0, 0)
+  -- barra de encima del plano: a la izquierda, volver a la galería, 3D, plantas y rastro; a la
+  -- derecha, misiones y botín
+  foot.back = foreverButton(viewer, BACK_ICON, function() A.Select(nil) end,
+    { h = ROW_H, font = 13, min = 64, iconW = 13, iconH = 20 })
+  foot.back:SetLabel(T("gallery"))
+  foot.back:SetPoint("TOPLEFT", viewer, "TOPLEFT", 0, ROW_Y)
+  UI.tooltip(foot.back, T("gallery"), T("gallery_tip"))
   foot.view = plateButton(viewer, function() A.Set3D(not is3D()) end)
   foot.view:SetPoint("LEFT", foot.back, "RIGHT", 6, 0)
   foot.floors = plateButton(viewer, function()
@@ -832,9 +1075,15 @@ local function buildViewer(parent)
     if ns.db.trail == false then wipe(trail) end
     updateFooter(); A.Redraw()
   end)
+  foot.floors:SetPoint("LEFT", foot.view, "RIGHT", 6, 0)
+  foot.trail:SetPoint("LEFT", foot.floors, "RIGHT", 6, 0)
+  -- "Seguirme" (solo dentro de la instancia): sobre el plano, encima de la escala
   foot.follow = plateButton(viewer, function() follow = true; updateFooter(); A.Redraw() end)
-  -- misiones y botín: arriba a la derecha, abren el panel sobre el lado derecho del mapa
-  drawer = ns.QuestLoot.AttachDrawer(mapArea, scrollPanel, mapArea:GetFrameLevel() + OVER + 12)
+  foot.follow:SetPoint("BOTTOMLEFT", mapArea, "BOTTOMLEFT", 12, 56)
+  foot.follow:SetFrameLevel(mapArea:GetFrameLevel() + OVER + 11)
+  -- misiones y botín: los botones van arriba a la derecha y abren el panel sobre el lado izquierdo
+  -- del mapa (la lista de jefes queda a la derecha)
+  drawer = ns.QuestLoot.AttachDrawer(mapArea, scrollPanel, mapArea:GetFrameLevel() + OVER + 12, "left")
   drawer.onChange = function() A.Redraw() end
   -- en la ficha de una misión, el icono de la mazmorra de un sitio de dentro cierra el panel y
   -- centra el plano en él (ya marcado); "Mostrar en el mapa" de un sitio de fuera abre el mapa del
@@ -853,17 +1102,14 @@ local function buildViewer(parent)
       if ns.Options and ns.Options.Close then ns.Options.Close() end
     end
   end
-  foot.loot = foreverButton(viewer, LOOT_ICON, function() toggleDrawer("loot") end)
-  foot.loot:SetPoint("TOPRIGHT", viewer, "TOPRIGHT", 0, -7)
-  foot.quests = foreverButton(viewer, QUEST_ICON, function() toggleDrawer("quests") end)
-  foot.quests:SetPoint("RIGHT", foot.loot, "LEFT", -8, 0)
-  mapTitle:SetPoint("TOPRIGHT", foot.quests, "TOPLEFT", -12, 8)
+  local small = { h = ROW_H, font = 13, min = 64, icon = 22 }
+  foot.loot = foreverButton(viewer, LOOT_ICON, function() toggleDrawer("loot") end, small)
+  foot.loot:SetPoint("TOPRIGHT", viewer, "TOPRIGHT", 0, ROW_Y)
+  foot.quests = foreverButton(viewer, QUEST_ICON, function() toggleDrawer("quests") end, small)
+  foot.quests:SetPoint("RIGHT", foot.loot, "LEFT", -6, 0)
   mapTitle:SetWordWrap(false)
-  mapSub:SetPoint("TOPRIGHT", mapTitle, "BOTTOMRIGHT", 0, -3)
   mapSub:SetWordWrap(false)
-  foot.trail:SetPoint("BOTTOMRIGHT", 0, 0)
-  foot.floors:SetPoint("RIGHT", foot.trail, "LEFT", -6, 0)
-  foot.follow:SetPoint("RIGHT", foot.floors, "LEFT", -6, 0)
+  viewer:SetScript("OnSizeChanged", function() if selected then updateFooter() end end)
 
   viewer:SetScript("OnUpdate", function()
     if dragging then
@@ -871,7 +1117,11 @@ local function buildViewer(parent)
       local s = mapArea:GetEffectiveScale()
       local v = view()
       local mx, my = (cx - dragging[1]) / s, (cy - dragging[2]) / s
-      if not dragging.pan and v == maq then
+      -- un clic sin arrastrar (menos de 4 px) no mueve el mapa ni quita "Seguirme"
+      if not dragging.moved and mx * mx + my * my >= 16 then dragging.moved = true end
+      if not dragging.moved then
+        -- quieto
+      elseif not dragging.pan and v == maq then
         v:SetView(dragging[5] - mx * 0.01, dragging[6] - my * 0.008)
       elseif v == maq then
         -- desplazar en el plano: el movimiento de pantalla vuelto a yardas del suelo
@@ -905,10 +1155,13 @@ function A.Build(p)
   side:SetPoint("TOPLEFT")
   side:SetPoint("BOTTOMLEFT")
   side:SetWidth(SIDE)
-  local search = buildSearch(side)
-  local firstChip = buildChips(side, search)
+  -- buscador y filtros: encima del índice o, con el índice plegado, arriba a la derecha de la galería
+  local tools = CreateFrame("Frame", nil, page)
+  tools:SetSize(SIDE, 58)
+  local search = buildSearch(tools)
+  buildChips(tools, search)
   local listArea = CreateFrame("Frame", nil, side)
-  listArea:SetPoint("TOPLEFT", firstChip, "BOTTOMLEFT", 0, -8)
+  listArea:SetPoint("TOPLEFT", side, "TOPLEFT", 0, -66)
   listArea:SetPoint("BOTTOMRIGHT", side, "BOTTOMRIGHT", -10, 0)
   list = scrollPanel(side)
   list.frame:SetAllPoints(listArea)
@@ -924,16 +1177,14 @@ function A.Build(p)
   sep:SetPoint("BOTTOMLEFT", side, "BOTTOMRIGHT", GAP / 2, 0)
 
   local right = CreateFrame("Frame", nil, page)
-  right:SetPoint("TOPLEFT", side, "TOPRIGHT", GAP, 0)
-  right:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", 0, 0)
 
   gallery = { root = CreateFrame("Frame", nil, right) }
   gallery.root:SetAllPoints()
   local gTitle = UI.label(gallery.root, 20, UI.AMBER, ns.FONT_TITLE)
-  gTitle:SetPoint("TOPLEFT", 2, -2)
   gTitle:SetText(T("atlas_title"))
   gallery.sub = UI.label(gallery.root, 11, UI.INK_SOFT)
-  gallery.sub:SetPoint("TOPLEFT", gTitle, "BOTTOMLEFT", 0, -3)
+  if gallery.sub.SetWordWrap then gallery.sub:SetWordWrap(false) end
+  gallery.root:SetScript("OnSizeChanged", function() layoutList() end)
   local gArea = CreateFrame("Frame", nil, gallery.root)
   gArea:SetPoint("TOPLEFT", 0, -48)
   gArea:SetPoint("BOTTOMRIGHT", -10, 0)
@@ -946,7 +1197,89 @@ function A.Build(p)
     buildCard(list.child, e)
     buildGalleryCard(gallery.child, e)
   end
-  layoutList()
+
+  -- plegar el índice de texto (solo las tarjetas de la galería) y volver a mostrarlo; se recuerda
+  -- en db.atlasListHidden (sin guardar, plegado). La flecha de Forever va junto al buscador o, plegado, arriba a la izquierda.
+  local toggle = CreateFrame("Button", nil, page)
+  toggle:SetSize(24, 24)
+  toggle:SetFrameLevel(page:GetFrameLevel() + 30)
+  local tArt = toggle:CreateTexture(nil, "ARTWORK")
+  tArt:SetAllPoints()
+  local tHl = toggle:CreateTexture(nil, "HIGHLIGHT")
+  tHl:SetAllPoints()
+  tHl:SetBlendMode("ADD")
+  tHl:SetAlpha(0.35)
+  listToggle, listTools = toggle, tools
+  A._side = side
+  local function chipsWidth()
+    local w = 0
+    for i, c in ipairs(chips) do w = w + c:GetWidth() + (i > 1 and 4 or 0) end
+    return w
+  end
+  local function paintToggle(down)
+    local hidden = listHidden()
+    local name = "profession-button-arrow-" .. (hidden and "right" or "left") .. (down and "-pressed" or "") .. "-c60"
+    if not ns.SetForeverArt(tArt, name) then
+      tArt:SetTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. (hidden and "NextPage" or "PrevPage") .. "-Up")
+      tArt:SetTexCoord(0, 1, 0, 1)
+    end
+    ns.SetForeverArt(tHl, name)
+  end
+  local function applyListMode()
+    local hidden = listHidden()
+    side:SetShown(not hidden)
+    sep:SetShown(not hidden)
+    right:ClearAllPoints()
+    if hidden then right:SetPoint("TOPLEFT", page, "TOPLEFT", 0, 0)
+    else right:SetPoint("TOPLEFT", side, "TOPRIGHT", GAP, 0) end
+    right:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", 0, 0)
+    tools:ClearAllPoints()
+    chips[1]:ClearAllPoints()
+    toggle:ClearAllPoints()
+    gTitle:ClearAllPoints()
+    gallery.sub:ClearAllPoints()
+    if hidden then
+      -- buscador y filtros en una fila, arriba a la derecha de la galería
+      chips[1]:SetPoint("LEFT", search, "RIGHT", 10, 0)
+      tools:SetSize(SEARCH_W + 10 + chipsWidth(), 28)
+      tools:SetPoint("TOPRIGHT", right, "TOPRIGHT", -10, -6)
+      toggle:SetPoint("TOPLEFT", right, "TOPLEFT", 0, -6)
+      gTitle:SetPoint("TOPLEFT", gallery.root, "TOPLEFT", 32, -2)
+      gallery.sub:SetPoint("TOPLEFT", gallery.root, "TOPLEFT", 32, -27)
+      gallery.sub:SetPoint("TOPRIGHT", gallery.root, "TOPRIGHT", -(tools:GetWidth() + 24), -27)
+    else
+      chips[1]:SetPoint("TOPLEFT", search, "BOTTOMLEFT", 0, -6)
+      tools:SetSize(SIDE, 58)
+      tools:SetPoint("TOPLEFT", page, "TOPLEFT", 0, 0)
+      toggle:SetPoint("LEFT", search, "RIGHT", 4, 0)
+      gTitle:SetPoint("TOPLEFT", gallery.root, "TOPLEFT", 2, -2)
+      gallery.sub:SetPoint("TOPLEFT", gallery.root, "TOPLEFT", 2, -27)
+      gallery.sub:SetPoint("TOPRIGHT", gallery.root, "TOPRIGHT", -10, -27)
+    end
+    -- plegado, el buscador solo se ve con la galería (con un mapa abierto, arriba van sus botones)
+    tools:SetShown(not hidden or gallery.root:IsShown())
+    paintToggle(false)
+    layoutList()
+  end
+  A.ApplyListMode = applyListMode
+  toggle:SetScript("OnMouseDown", function() paintToggle(true) end)
+  toggle:SetScript("OnMouseUp", function() paintToggle(false) end)
+  toggle:SetScript("OnClick", function()
+    UI.click()
+    ns.db.atlasListHidden = not listHidden()
+    applyListMode()
+    if GameTooltip then GameTooltip:Hide() end
+  end)
+  toggle:SetScript("OnEnter", function(self)
+    if not GameTooltip then return end
+    local hidden = listHidden()
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(T(hidden and "atlas_show_list" or "atlas_hide_list"), UI.AMBER[1], UI.AMBER[2], UI.AMBER[3])
+    GameTooltip:AddLine(T("atlas_list_tip"), 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  toggle:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  applyListMode()
   page:HookScript("OnShow", function() A.Refresh() end)
 end
 
@@ -988,10 +1321,16 @@ local lastTrailX, lastTrailY
 -- lienzo y lista de jefes del atlas (para las pruebas)
 function A.Canvas() return canvas end
 function A.Drawer() return drawer end
+A._entries = function() return entries end   -- para las pruebas
+A._foot = foot
+A._listToggle = function() return listToggle, listTools end
 function A.ToggleDrawer(mode) if built and drawer then toggleDrawer(mode) end end
 function A.BossList() return bossList end
+function A._scaleBar() return scaleBar end
 
 -- clic en un jefe de la lista: el mapa se centra en él y deja de seguirte
+local bossListKey, bossListAt = nil, -1   -- última pintura de la lista de jefes (A.Redraw)
+local scaleShown                           -- escala con la que se pintó la regla
 local function pickBoss(x, y)
   canvas.ox, canvas.oy = x, y
   if maq then maq.ox, maq.oy = x, y end
@@ -1043,7 +1382,13 @@ function A.Redraw()
   elseif live and fixed then ns.ZoneLayer.Draw("paper", canvas, x, y, z) else ns.ZoneLayer.Draw("paper", canvas) end
   ns.Bosses.Draw("paper", mapArea, v, mapArea:GetFrameLevel() + OVER)
   ns.QuestLoot.Draw("paper", mapArea, v, mapArea:GetFrameLevel() + OVER + 2, nil, selected)
-  ns.BossList.Update(bossList, selected, pickBoss)
+  -- la lista de jefes cambia poco (otro mapa, otro alto, un jefe muerto): cada medio segundo basta
+  local now = Call(GetTime) or 0
+  local key = tostring(selected) .. ":" .. math.floor(mapArea:GetHeight() or 0) .. ":" .. tostring(ns.db.bosses)
+  if key ~= bossListKey or now - bossListAt >= 0.5 then
+    bossListKey, bossListAt = key, now
+    ns.BossList.Update(bossList, selected, pickBoss, showBossLoot)
+  end
   if drawer then drawer:SetMap(selected) end
   if live then ns.Allies.Draw("paper", mapArea.dots, v) else ns.Allies.HideAll("paper") end
 
@@ -1071,13 +1416,15 @@ function A.Redraw()
   else
     marker:Hide()
   end
-  if v == canvas then updateScaleBar() end
+  -- la regla de la escala solo cambia con el zoom
+  if v == canvas and canvas.scale ~= scaleShown then scaleShown = canvas.scale; updateScaleBar() end
 end
 
 -- vuelve a pintar el listado (instancia actual) y la vista abierta
 function A.Refresh()
   if not built then return end
   hereID = ns.CurrentInstance()
+  bossListKey, scaleShown = nil, nil   -- se vuelven a pintar ya (idioma, jefes muertos, opciones)
   for _, e in ipairs(entries) do paintCard(e) end
   gallery.sub:SetText(hereID and ns.Maps[hereID] and (T("here_now") .. ": " .. ns.MapName(ns.Maps[hereID]))
     or T("choose_place"))
@@ -1093,6 +1440,7 @@ function A.Select(id)
     selected = nil
     viewer:Hide()
     gallery.root:Show()
+    if listTools then listTools:Show() end
     canvas:SetMap(nil)
     if maq then maq:SetMap(nil) end
     A.Refresh()
@@ -1100,6 +1448,7 @@ function A.Select(id)
   end
   gallery.root:Hide()
   viewer:Show()
+  if listTools then listTools:SetShown(not listHidden()) end
   if selected ~= id then
     selected = id
     canvas:SetMap(map)
@@ -1137,6 +1486,36 @@ end
 function A.ShowIndex()
   ns.Options.Open("atlas")
   A.Select(nil)
+end
+
+-- abre una instancia con la ficha de una de sus misiones en el panel de misiones (la lista de
+-- misiones del índice y de la galería)
+function A.OpenQuest(id, qid)
+  if not (ns.Options.IsShown() and ns.Options.CurrentTab() == "atlas") then ns.Options.Open("atlas") end
+  if not built then return end
+  A.Select(id)
+  if not (drawer and ns.Maps[id]) then return end
+  drawer.qsel[id] = qid
+  ns.QuestLoot.focus[id] = qid
+  if drawerMode ~= "quests" then
+    toggleDrawer("quests")
+  else
+    drawer:SetMap(id)
+    drawer.dirty = true
+    updateFooter(); A.Redraw()
+  end
+end
+
+-- la misión marcada en el plano de su mazmorra, centrado en pt (sin el panel de misiones encima)
+function A.ShowOnMap(id, qid, pt)
+  if not (ns.Options.IsShown() and ns.Options.CurrentTab() == "atlas") then ns.Options.Open("atlas") end
+  if not built then return end
+  A.Select(id)
+  if not (drawer and ns.Maps[id]) then return end
+  ns.QuestLoot.focus[id] = qid
+  drawer.qsel[id] = qid
+  if drawerMode then toggleDrawer(drawerMode) end
+  if drawer.onCenter then drawer.onCenter(pt) end
 end
 
 -- vista 3D (maqueta) o plano; se guarda en db.atlas3d

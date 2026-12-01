@@ -1,5 +1,6 @@
 -- Dungeon Maps · Lista de jefes
--- Columna de casillas cuadradas a la izquierda del mapa, en el orden de los encuentros: el
+-- Columna de casillas cuadradas en un lado del mapa (a la derecha en el atlas, con las misiones a
+-- la izquierda; a la izquierda en el mapa del mundo), en el orden de los encuentros: el
 -- retrato de cada jefe con su número. Derrotados en gris con una marca, sin localizar
 -- atenuados con un interrogante. Nombre y estado en el tooltip; un clic en un jefe con sitio
 -- centra el mapa en él. Si no caben en una columna, siguen en otra al lado.
@@ -21,11 +22,18 @@ local function name(m)
   return (m.lname and m.lname[ns.LOCALE]) or m.name or "?"
 end
 
--- parent: el área del mapa; style: "paper" (atlas) o "world" (mapa del mundo)
-function L.Attach(parent, style)
+-- parent: el área del mapa; style: "paper" (atlas) o "world" (mapa del mundo); side: "left"
+-- (por defecto) o "right"; bottom: alto que deja libre abajo (la rosa de los vientos del atlas)
+function L.Attach(parent, style, side, bottom)
   local list = CreateFrame("Frame", nil, parent)
   list.top = style == "world" and -54 or -8     -- en el mundo, bajo el nombre y el estado
-  list:SetPoint("TOPLEFT", parent, "TOPLEFT", 8, list.top)
+  list.side = side == "right" and "right" or "left"
+  list.bottom = bottom or 0
+  if list.side == "right" then
+    list:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -8, list.top)
+  else
+    list:SetPoint("TOPLEFT", parent, "TOPLEFT", 8, list.top)
+  end
   list:SetFrameLevel(parent:GetFrameLevel() + 10)
   list:SetSize(SIZE[style] or 32, 1)
   list.parent, list.style, list.size = parent, style, SIZE[style] or 32
@@ -36,11 +44,14 @@ end
 local function tooltip(self)
   local m = self.mark
   if not (GameTooltip and m) then return end
-  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  -- el tooltip hacia el centro del mapa
+  local list = self:GetParent()
+  GameTooltip:SetOwner(self, (list and list.side == "right") and "ANCHOR_LEFT" or "ANCHOR_RIGHT")
   GameTooltip:SetText(name(m), 1, 0.74, 0.30)
   if m.order then GameTooltip:AddLine(T("boss_n", m.order), 0.85, 0.82, 0.75) end
   if ns.Bosses.IsKilled(m.enc) then GameTooltip:AddLine(T("boss_defeated"), 0.6, 0.6, 0.6) end
   if not (m.at and #m.at > 0) then GameTooltip:AddLine(T("boss_unlocated"), 0.62, 0.58, 0.52) end
+  if list and list.onBoss and m.enc then GameTooltip:AddLine(T("boss_click_loot"), 0.55, 0.85, 0.45, true) end
   GameTooltip:Show()
   ns.BossModel.Show(self, m.display, "boss")
 end
@@ -89,6 +100,7 @@ local function button(list, i)
   b:SetScript("OnClick", function(self)
     local t = target[self]
     if t and list.onPick then list.onPick(t[1], t[2]) end
+    if list.onBoss and self.mark and self.mark.enc then list.onBoss(self.mark) end
   end)
   list.buttons[i] = b
   return b
@@ -104,7 +116,8 @@ local function portrait(b, display)
 end
 
 -- vuelve a pintar la lista del mapa; onPick(x, y) al pulsar un jefe con sitio
-function L.Update(list, mapID, onPick)
+-- onBoss(m): además, al pulsar cualquier jefe (con sitio o sin él)
+function L.Update(list, mapID, onPick, onBoss)
   if not list then return end
   wipe(list.rows)
   if not mapID or (ns.db and ns.db.bosses == false) then list:Hide() return end
@@ -115,10 +128,11 @@ function L.Update(list, mapID, onPick)
   if #bosses == 0 then list:Hide() return end
   table.sort(bosses, function(a, b) return (a.order or 999) < (b.order or 999) end)
   list.onPick = onPick
+  list.onBoss = onBoss
 
   -- cuántas caben en una columna con el alto del mapa
   local s, step = list.size, list.size + GAP
-  local avail = (list.parent:GetHeight() or 0) + list.top - 8
+  local avail = (list.parent:GetHeight() or 0) + list.top - 8 - list.bottom
   local perCol = avail > step and math.floor((avail + GAP) / step) or #bosses
   perCol = math.max(perCol, 1)
 
@@ -126,7 +140,12 @@ function L.Update(list, mapID, onPick)
     local b = button(list, i)
     local col, row = math.floor((i - 1) / perCol), (i - 1) % perCol
     b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", list, "TOPLEFT", col * step, -row * step)
+    -- a la derecha, las columnas de más crecen hacia el centro del mapa
+    if list.side == "right" then
+      b:SetPoint("TOPRIGHT", list, "TOPRIGHT", -col * step, -row * step)
+    else
+      b:SetPoint("TOPLEFT", list, "TOPLEFT", col * step, -row * step)
+    end
     local located = m.at and #m.at > 0
     local dead = ns.Bosses.IsKilled(m.enc)
     local has = portrait(b, m.display)

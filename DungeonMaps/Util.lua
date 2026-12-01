@@ -2,7 +2,7 @@
 local ADDON, ns = ...
 
 ns.NAME = "Dungeon Maps"
-ns.VERSION = "1.3.0"
+ns.VERSION = "1.4.0"
 
 -- Los datos (Data/*.lua) se cargan antes; si faltan, el addon sigue funcionando sin mapas
 ns.Maps = ns.Maps or {}
@@ -304,6 +304,12 @@ local function reportArrowError(err)
   end
 end
 
+-- clase del jugador ("WARRIOR"…), o nil si el juego aún no la da
+local function playerClassToken()
+  local _, class = ns.Call(UnitClass, "player")
+  return class
+end
+
 -- Todas las flechas creadas, para cambiarlas de estilo en vivo
 local allArrows = setmetatable({}, { __mode = "k" })
 
@@ -314,7 +320,7 @@ function ns.NewPlayerArrow(parent, kind, size, styleOverride)
   local root = CreateFrame("Frame", nil, parent)
   root:SetSize(size, size)
   root:SetPoint("CENTER")
-  local arrow = { root = root, built = {}, rot = 0, override = styleOverride }
+  local arrow = { root = root, built = {}, builtClass = {}, rot = 0, override = styleOverride }
   function arrow:Apply()
     root:SetScale(arrowScale())
     local id = self.override or (ns.db and ns.db.arrowStyle) or DEFAULT_STYLE
@@ -333,6 +339,7 @@ function ns.NewPlayerArrow(parent, kind, size, styleOverride)
       if not inner then
         if not (ok and res) then reportArrowError(res); return end
         inner, self.built[id] = res, res
+        self.builtClass[id] = playerClassToken()   -- con qué clase se coloreó (nil si aún no se sabía)
       end
       if self.current == id then return end
     end
@@ -348,13 +355,21 @@ function ns.NewPlayerArrow(parent, kind, size, styleOverride)
   end
   function arrow:Show() root:Show() end
   function arrow:Hide() root:Hide() end
-  -- rehacer las de color de clase (la clase no se sabe hasta que el jugador entra al mundo)
+  -- rehacer las de color de clase (la clase no se sabe hasta que el jugador entra al mundo).
+  -- Solo las que se hicieron sin clase o con otra: si ya tienen el color bueno no se tocan, para
+  -- no crear marcos nuevos en cada pantalla de carga.
   function arrow:Rebuild()
+    local class = playerClassToken()
+    if not class then return end
+    local dropped = false
     for id, inner in pairs(self.built) do
-      if id == "class" or id == "wowclass" then inner:Hide(); self.built[id] = nil end
+      if (id == "class" or id == "wowclass") and self.builtClass[id] ~= class then
+        inner:Hide(); self.built[id], self.builtClass[id] = nil, nil
+        if self.current == id then self.current, self.inner = nil, nil end
+        dropped = true
+      end
     end
-    if self.current == "class" or self.current == "wowclass" then self.current, self.inner = nil, nil end
-    self:Apply()
+    if dropped then self:Apply() end
   end
   arrow:Apply()
   allArrows[arrow] = true

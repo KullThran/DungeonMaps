@@ -3,8 +3,9 @@
 -- del registro de misiones del juego, nunca encima del plano; con el mapa a pantalla completa, o
 -- sin sitio a la derecha, no sale), un pergamino de misión
 -- (Media/QuestParchment.tga, montado en PhotoCraft con el questbg-parchment de Forever) con las
--- misiones de la instancia que son para ti: primero las de tu registro, con sus objetivos, y
--- después las que aún puedes coger. Cada fila lleva el hexágono de misión ("!" para coger, "?"
+-- misiones de la instancia que son para ti, por las mismas secciones que el panel del atlas (en tu
+-- registro, con sus objetivos; empiezan dentro, fuera, con un objeto; de clase; aún no; repetibles y
+-- hechas), cada una con su cabecera plegable y cuántas lleva; si no caben, se desplaza. Cada fila lleva el hexágono de misión ("!" para coger, "?"
 -- para entregar) y "[nivel] Título" en el color del juego con sombra, azul en las misiones propias
 -- de Forever. El pergamino llega hasta abajo de la ventana del mapa aunque haya pocas misiones.
 -- Clic en una fila: marca en el mapa dónde se coge o se entrega (la misma marca que el panel del
@@ -32,9 +33,11 @@ local INK_DONE = { 0.35, 0.95, 0.35 }      -- objetivo cumplido / lista para ent
 local INK_FOREVER = { 0.45, 0.72, 1 }      -- el toque azul de las misiones de Forever
 local HILITE = { 0.95, 0.70, 0.25 }
 
-local panel, arrowBtn, tab, title, more, closeBtn
+local panel, arrowBtn, tab, title, more, closeBtn, body
 local CLOSE_SIZE = 24
-local rows = {}
+local rows, heads = {}, {}
+local HEAD_H, STEP_INDENT = 22, 12
+local CLASS_TEX = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES"
 local mapID, dirty, wait = nil, true, 0
 local openW = OPEN_W      -- ancho abierto: menos si a la derecha del mapa no cabe entero
 
@@ -111,7 +114,7 @@ end
 local function row(i)
   local r = rows[i]
   if r then return r end
-  r = CreateFrame("Button", nil, panel)
+  r = CreateFrame("Button", nil, body and body.child or panel)
   r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   r.hl = r:CreateTexture(nil, "BACKGROUND")
   r.hl:SetPoint("TOPLEFT", -6, 2)
@@ -160,25 +163,94 @@ local function row(i)
   return r
 end
 
--- lista ordenada: las del registro (listas para entregar primero) y después las disponibles
+-- todas las misiones de las secciones, en su orden (plegadas o no)
 local function questList(mid)
-  local QL = ns.QuestLoot
-  local ready, log, avail = {}, {}, {}
-  for _, q in ipairs(QL.Quests(mid)) do
-    if QL._forMe(q) then
-      local st = QL.Status(q[1])
-      if st == "ready" then ready[#ready + 1] = q
-      elseif st == "log" then log[#log + 1] = q
-      elseif st == nil then avail[#avail + 1] = q end
+  local out = {}
+  for _, sec in ipairs((ns.QuestLoot.Sections(mid))) do
+    for _, u in ipairs(sec) do
+      for _, q in ipairs(u) do out[#out + 1] = q end
     end
   end
-  for _, q in ipairs(log) do ready[#ready + 1] = q end
-  for _, q in ipairs(avail) do ready[#ready + 1] = q end
-  return ready
+  return out
 end
 QT._questList = questList
 
-local function paintRow(r, q)
+-- cabecera de sección: más/menos, su icono, el nombre y cuántas lleva; clic la pliega o despliega
+-- (la misma sección del panel del atlas: se pliega en los dos)
+local function head(i)
+  local h = heads[i]
+  if h then return h end
+  h = CreateFrame("Button", nil, body and body.child or panel)
+  h:SetHeight(HEAD_H)
+  h.hl = h:CreateTexture(nil, "BACKGROUND")
+  h.hl:SetAllPoints()
+  h.hl:SetColorTexture(HILITE[1], HILITE[2], HILITE[3], 0.18)
+  h.hl:Hide()
+  h.line = h:CreateTexture(nil, "BORDER")
+  h.line:SetHeight(1)
+  h.line:SetPoint("BOTTOMLEFT", 0, 0); h.line:SetPoint("BOTTOMRIGHT", 0, 0)
+  h.line:SetColorTexture(0.35, 0.22, 0.08, 0.45)
+  h.toggle = h:CreateTexture(nil, "ARTWORK")
+  h.toggle:SetSize(14, 14)
+  h.toggle:SetPoint("LEFT", -2, 0)
+  h.icon = h:CreateTexture(nil, "ARTWORK")
+  h.icon:SetSize(16, 16)
+  h.icon:SetPoint("LEFT", h.toggle, "RIGHT", 3, 0)
+  h.name = h:CreateFontString(nil, "OVERLAY")
+  styleText(h.name, ns.FONT_TITLE, 13)
+  h.name:SetJustifyH("LEFT")
+  h.name:SetPoint("LEFT", h.icon, "RIGHT", 4, 0)
+  h.count = h:CreateFontString(nil, "OVERLAY")
+  styleText(h.count, ns.FONT_TEXT, 11)
+  h.count:SetJustifyH("RIGHT")
+  h.count:SetPoint("RIGHT", -2, 0)
+  h.name:SetPoint("RIGHT", h.count, "LEFT", -4, 0)
+  h:SetScript("OnEnter", function(self)
+    self.hl:Show()
+    if not (GameTooltip and self.sec) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:SetText(self.sec.title, 1, 0.82, 0)
+    GameTooltip:AddLine(T(self.sec.open and "ql_sec_fold" or "ql_sec_unfold"), 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  h:SetScript("OnLeave", function(self)
+    self.hl:Hide()
+    if GameTooltip then GameTooltip:Hide() end
+  end)
+  h:SetScript("OnClick", function(self)
+    if not self.sec then return end
+    ns.QuestLoot.SetSectionOpen(self.sec.key, not self.sec.open)
+    if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or 856) end
+    ns.QuestLoot.Refresh()
+    QT.Update(mapID, true)
+  end)
+  heads[i] = h
+  return h
+end
+
+local function paintHead(h, sec)
+  h.sec = sec
+  local f = sec.open and "Interface\\Buttons\\UI-MinusButton-Up" or "Interface\\Buttons\\UI-PlusButton-Up"
+  h.toggle:SetTexture(f)
+  local hi = sec.headIcon
+  h.icon:SetVertexColor(1, 1, 1)
+  if sec.classIcon then
+    h.icon:SetTexture(CLASS_TEX)
+    h.icon:SetTexCoord(sec.classIcon[1], sec.classIcon[2], sec.classIcon[3], sec.classIcon[4])
+  elseif hi then
+    if not (hi.atlas and ns.SetForeverArt and ns.SetForeverArt(h.icon, hi.atlas)) then
+      h.icon:SetTexture(hi.file)
+      if hi.crop then h.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) else h.icon:SetTexCoord(0, 1, 0, 1) end
+    end
+    if hi.color then h.icon:SetVertexColor(hi.color[1], hi.color[2], hi.color[3]) end
+  end
+  h.name:SetText(sec.title)
+  h.name:SetTextColor(ink(sec.color or INK))
+  h.count:SetText(sec.right or "")
+  h.count:SetTextColor(ink(sec.rightColor or INK_SOFT))
+end
+
+local function paintRow(r, q, step)
   local QL = ns.QuestLoot
   local tex, coords, gray, dim = QL.StatusIcon(q[1])
   r.icon:SetTexture(tex)
@@ -187,12 +259,12 @@ local function paintRow(r, q)
   r.icon:SetAlpha(dim and 0.75 or 1)
   local level = (q[2] or 0) > 0 and q[2] or nil
   r.titleText = QL.Title(q)
+  local st = QL.Status(q[1])
   local lvl = level and ("|cff%s[%d]|r "):format(hex(levelInk(level)), level) or ""
-  r.name:SetText(lvl .. r.titleText)
-  r.name:SetTextColor(ink(QL.IsForever(q) and INK_FOREVER or INK))
+  r.name:SetText((step and (step .. ". ") or "") .. lvl .. r.titleText)
+  r.name:SetTextColor(ink((st == "done" and QL.DONE_INK) or (QL.IsForever(q) and INK_FOREVER) or INK))
   -- objetivos de las que llevas (como un rastreador de misiones con todos los objetivos)
   local lines = {}
-  local st = QL.Status(q[1])
   if st == "log" or st == "ready" then
     for _, o in ipairs(objectives(q[1]) or {}) do
       if o.text and o.text ~= "" then
@@ -231,7 +303,9 @@ local function layout()
     foreverArt(tab.hl, TAB_ART.hover, flip)
     foreverArt(tab.icon, open and TAB_ART.on or TAB_ART.off)
     tab.icon:ClearAllPoints()
-    tab.icon:SetPoint("CENTER", tab, "CENTER", flip and -2 or 2, 0)
+    -- centrada en la cara oscura de la pestaña (su bisel en chaflán la desplaza a la izquierda y el
+    -- dibujo de la "!" va algo a la derecha en su pieza): medido en la captura del juego
+    tab.icon:SetPoint("CENTER", tab, "CENTER", flip and 1 or -1, 1)
     tab.glow:SetShown(open)
   else
     local dir = open and "Next" or "Prev"
@@ -240,8 +314,10 @@ local function layout()
   end
   title:SetShown(open)
   if closeBtn then closeBtn:SetShown(open) end
+  if body then body.frame:SetShown(open) end
   if not open then
     for _, r in ipairs(rows) do r:Hide() end
+    for _, h in ipairs(heads) do h:Hide() end
     more:Hide()
   end
 end
@@ -365,6 +441,14 @@ local function build(parent)
   title:SetPoint("TOPLEFT", PAD_L, -PAD_T)
   title:SetPoint("RIGHT", -(PAD_R + CLOSE_SIZE - 4), 0)
 
+  -- las secciones y sus misiones se desplazan (rueda o la barra) si no caben
+  if ns.Atlas and ns.Atlas.ScrollPanel then
+    body = ns.Atlas.ScrollPanel(panel)
+    body.frame:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD_L, -(PAD_T + 30))
+    body.frame:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -(PAD_R + 6), 14)
+    QT.body = body
+  end
+
   more = panel:CreateFontString(nil, "OVERLAY")
   styleText(more, ns.FONT_TEXT, 12)
   more:SetJustifyH("RIGHT")
@@ -390,15 +474,16 @@ function QT.Update(mid, force)
   if not force and not dirty and t < wait then return end
   wait = t + 1
   dirty = false
-  local list = (enabled() and mid) and questList(mid) or {}
-  if #list == 0 or not place() then panel:Hide() return end
+  local sections, shown, nDone = {}, 0, 0
+  if enabled() and mid then sections, shown, nDone = ns.QuestLoot.Sections(mid) end
+  if shown == 0 or not place() then panel:Hide() return end
   -- alto contraste: el papel más oscuro bajo la letra clara
   local k = db().highContrast and 0.6 or 1
   panel.bg:SetVertexColor(k, k, k)
   panel:Show()
   layout()
   title:SetTextColor(ink(INK))
-  title:SetText(T("qt_title") .. "  |cffd8d0c0(" .. #list .. ")|r")
+  title:SetText(T("qt_title") .. "  |cffd8d0c0(" .. nDone .. "/" .. shown .. ")|r")
   -- todo el alto de la ventana del mapa, abierto o plegado, aunque las misiones no lleguen al final
   local parentH = WorldMapFrame and WorldMapFrame:GetHeight() or 600
   local maxH = math.max(160, (parentH or 600) - 4)
@@ -406,34 +491,42 @@ function QT.Update(mid, force)
     panel:SetHeight(maxH)
     return
   end
-  local y = PAD_T + (title:GetStringHeight() or 16) + 10
-  local shown = 0
-  for i, q in ipairs(list) do
-    local r = row(i)
-    r:ClearAllPoints()
-    r:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD_L, -y)
-    r:SetPoint("RIGHT", panel, "RIGHT", -PAD_R, 0)
-    r.quest = q
-    local h = paintRow(r, q)
-    if shown == i - 1 and (i == 1 or y + h + 28 <= maxH) then
-      r:Show()
-      y = y + h + ROW_GAP
-      shown = i
-    else
-      r:Hide()
-    end
-  end
-  for i = #list + 1, #rows do rows[i]:Hide() end
-  local rest = #list - shown
-  if rest > 0 then
-    more:SetTextColor(ink(INK_SOFT))
-    more:SetText(T("qt_more", rest))
-    more:Show()
-    y = y + 16
-  else
-    more:Hide()
-  end
   panel:SetHeight(maxH)
+  local parentF = body and body.child or panel
+  local x0 = body and 0 or PAD_L
+  local y = body and 2 or (PAD_T + (title:GetStringHeight() or 16) + 10)
+  local nr, nh = 0, 0
+  for _, sec in ipairs(sections) do
+    nh = nh + 1
+    local h = head(nh)
+    h:ClearAllPoints()
+    h:SetPoint("TOPLEFT", parentF, "TOPLEFT", x0, -y)
+    h:SetPoint("RIGHT", parentF, "RIGHT", body and -4 or -PAD_R, 0)
+    paintHead(h, sec)
+    h:Show()
+    y = y + HEAD_H + 4
+    if sec.open then
+      for _, u in ipairs(sec) do
+        for n, q in ipairs(u) do
+          nr = nr + 1
+          local r = row(nr)
+          local indent = (#u > 1 and n > 1) and STEP_INDENT or 0
+          r:ClearAllPoints()
+          r:SetPoint("TOPLEFT", parentF, "TOPLEFT", x0 + 4 + indent, -y)
+          r:SetPoint("RIGHT", parentF, "RIGHT", body and -4 or -PAD_R, 0)
+          r.quest = q
+          local rh = paintRow(r, q, #u > 1 and n or nil)
+          r:Show()
+          y = y + rh + ROW_GAP
+        end
+      end
+    end
+    y = y + 4
+  end
+  for i = nr + 1, #rows do rows[i]:Hide() end
+  for i = nh + 1, #heads do heads[i]:Hide() end
+  more:Hide()
+  if body then body.SetContentHeight(y) end
 end
 
 function QT.IsShown() return panel and panel:IsShown() or false end
@@ -541,7 +634,8 @@ end
 -- abre el mapa del juego en la zona de un sitio de la misión (place/role; si no se dan, el que
 -- importa ahora: quien la da sin cogerla, quien la recoge si la llevas), la marca y pone el punto de
 -- ruta del juego; false si el sitio no está fuera (entonces la marca el plano de la mazmorra)
-function QP.Show(q, place, role)
+-- noWaypoint: sin punto de ruta (quien llama ya guía con TomTom)
+function QP.Show(q, place, role, noWaypoint)
   local QL = ns.QuestLoot
   if type(q) ~= "table" then return false end
   if type(place) ~= "table" then place = nil end
@@ -563,7 +657,7 @@ function QP.Show(q, place, role)
   if WorldMapFrame.SetMapID then pcall(WorldMapFrame.SetMapID, WorldMapFrame, w[1]) end
   pin:Show()
   QP.Place()
-  QL.Waypoint(w, target.who)
+  if not noWaypoint then QL.Waypoint(w, target.who) end
   if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.MAP_PING or 3175) end
   return true
 end

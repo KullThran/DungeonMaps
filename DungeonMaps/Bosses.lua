@@ -144,8 +144,11 @@ local function readLockouts(id)
   local n = Call(GetNumSavedInstances)
   if not n or n == 0 then return end
   for i = 1, n do
-    local r = { Call(GetSavedInstanceInfo, i) }
-    local locked, numEnc, instID = r[5], r[11], r[14]
+    -- pcall directo y no ns.Call: Call devuelve como mucho 10 valores y aquí hacen falta
+    -- el 11 (numEncounters) y el 14 (instanceID). r[1] es el ok del pcall: todo va +1.
+    local r = GetSavedInstanceInfo and { pcall(GetSavedInstanceInfo, i) } or {}
+    local locked, numEnc, instID
+    if r[1] then locked, numEnc, instID = ns.Plain(r[6]), ns.Plain(r[12]), ns.Plain(r[15]) end
     if locked and instID == id and numEnc then
       for e = 1, numEnc do
         local bossName, _, isKilled = Call(GetSavedInstanceEncounterInfo, i, e)
@@ -339,6 +342,9 @@ local function tooltipFor(self)
   if m.learned then GameTooltip:AddLine(T("learned_tip"), 0.7, 0.7, 0.7, true) end
   if m.approx then GameTooltip:AddLine(T("boss_approx"), 0.7, 0.7, 0.7, true) end
   if m.fromPlayers then GameTooltip:AddLine(T("boss_from_players"), 0.7, 0.7, 0.7, true) end
+  if m.kind == "boss" and m.enc and self.style == "paper" and B.onBossClick then
+    GameTooltip:AddLine(T("boss_click_loot"), 0.55, 0.85, 0.45, true)
+  end
   GameTooltip:Show()
   ns.BossModel.Show(self, m.display, m.kind)
 end
@@ -363,6 +369,14 @@ local function newPin(layer, style)
     f.num = false
   end
   f:EnableMouse(true)
+  f.style = style
+  -- clic en un jefe del atlas: su botín (B.onBossClick lo pone Atlas.lua)
+  f:SetScript("OnMouseUp", function(self, button)
+    local m = self.mark
+    if button == "LeftButton" and style == "paper" and m and m.kind == "boss" and m.enc and B.onBossClick then
+      B.onBossClick(m)
+    end
+  end)
   f:SetScript("OnEnter", tooltipFor)
   f:SetScript("OnLeave", function(self)
     if GameTooltip then GameTooltip:Hide() end
@@ -532,8 +546,11 @@ function B.Draw(style, parent, canvas, level, round)
           local hasPortrait = m.display and m.display > 0 and SetPortraitTextureFromCreatureDisplayID
           if hasPortrait then
             if pin.display ~= m.display then
-              pin.display = m.display
-              if not pcall(SetPortraitTextureFromCreatureDisplayID, pin.portrait, m.display) then hasPortrait = false end
+              local ok = pcall(SetPortraitTextureFromCreatureDisplayID, pin.portrait, m.display)
+              -- si falla, no se recuerda: el siguiente dibujo lo vuelve a intentar en vez de
+              -- mostrar el retrato anterior de este marco reutilizado
+              pin.display = ok and m.display or nil
+              if not ok then hasPortrait = false end
             end
           end
           if hasPortrait then

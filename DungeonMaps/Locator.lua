@@ -345,6 +345,16 @@ local function step(now)
       current.miss = current.miss + 1
       if current.good == 0 and current.miss >= DEAD_AFTER then replaceDead(current) end
       nextAnchor(now)
+      -- si no queda ningún ancla viva (y la reserva está vacía), nextAnchor no cambia nada y
+      -- esto se repetiría en cada fotograma: se espera unos segundos antes de reintentar
+      if current.dead then
+        local alive = false
+        for _, a in ipairs(active) do if not a.dead then alive = true; break end end
+        if not alive then
+          status = T("no_map_data")
+          blockedUntil = now + 5
+        end
+      end
     end
     return
   end
@@ -489,7 +499,7 @@ function L.Get()
   local speed = sqrt(s[4] * s[4] + s[5] * s[5])
   local fixed = updates >= MIN_UPDATES and sig <= FIX_SIGMA
   if paused then -- conserva el aviso de pausa
-  elseif fixed then status = ("±%d yd"):format(math.floor(sig + 0.5))
+  elseif fixed then status = T("precision", math.floor(sig + 0.5))
   elseif updates > 0 then status = T("refining") end
   local x, y = ns.WorldToScreen(X, Y)
   local vx, vy = ns.WorldToScreen(s[4], s[5])   -- la conversión es lineal: vale para velocidades

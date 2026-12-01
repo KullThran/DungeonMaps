@@ -135,8 +135,9 @@ local function mapIDOf(map)
   for id, m in pairs(ns.Maps) do if m == map then return id end end
 end
 
--- style: "world", "paper" o "mini"; x, y, z: tu posición (o nil si no se conoce)
-function Z.Draw(style, canvas, x, y, z)
+-- style: "world", "paper" o "mini"; x, y, z: tu posición (o nil si no se conoce);
+-- round: minimapa redondo (las líneas se recortan al círculo, como Bosses.Draw)
+function Z.Draw(style, canvas, x, y, z, round)
   if not (canvas and canvas.map) then Z.HideAll(style) return end
   canvas.zoneID = canvas.zoneID or {}
   local id = canvas.zoneID[canvas.map]
@@ -148,6 +149,8 @@ function Z.Draw(style, canvas, x, y, z)
   local f = canvas.frame
   local W, H = f:GetWidth() or 0, f:GetHeight() or 0
   local reach = math.sqrt(W * W + H * H) / 2
+  -- radio del círculo del minimapa redondo (un poco hacia dentro por el grosor de la línea)
+  local R = round and (math.min(W, H) / 2 - 2) or nil
   local amber = colors()
   Z.highlightColor[style] = amber
 
@@ -168,6 +171,26 @@ function Z.Draw(style, canvas, x, y, z)
     local bx, by = canvas:Project(x2, y2)
     if (math.abs(ax) > reach and math.abs(bx) > reach) or (math.abs(ay) > reach and math.abs(by) > reach) then
       return false
+    end
+    if R then
+      -- recorte al círculo: P(t) = A + t (B - A), |P|² = R² => a t² + 2 b t + c = 0
+      if R <= 0 then return false end
+      local ddx, ddy = bx - ax, by - ay
+      local a = ddx * ddx + ddy * ddy
+      local b = ax * ddx + ay * ddy
+      local c = ax * ax + ay * ay - R * R
+      if a < 1e-9 then
+        if c > 0 then return false end
+      else
+        local disc = b * b - a * c
+        if disc <= 0 then return false end
+        local sq = math.sqrt(disc)
+        local t0, t1 = (-b - sq) / a, (-b + sq) / a
+        if t0 < 0 then t0 = 0 end
+        if t1 > 1 then t1 = 1 end
+        if t0 >= t1 then return false end
+        ax, ay, bx, by = ax + ddx * t0, ay + ddy * t0, ax + ddx * t1, ay + ddy * t1
+      end
     end
     ns_ = ns_ + 1
     local s = p.segs[ns_]

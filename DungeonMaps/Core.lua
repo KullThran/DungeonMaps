@@ -19,6 +19,7 @@ local DEFAULTS = {
   patrols = true,      -- rutas de patrulla
   bossModel = true,    -- modelo 3D ampliado al pasar el ratón por un boss o raro
   questMarks = true,   -- marcas de las misiones que llevas en los mapas
+  giverMarks = true,   -- marcadores de banda sobre quien da la misión elegida y los de al lado
   exteriorAlpha = 0.35, -- opacidad de lo que rodea a la instancia (1 = sin atenuar)
   zoneBorders = true,  -- bordes y nombres de las subzonas
   shareBosses = true,  -- compartir las posiciones de jefes aprendidas en mazmorras de Forever
@@ -83,6 +84,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
   elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
     C_Timer.After(1, refresh)
     if event == "PLAYER_ENTERING_WORLD" then ns.Version.OnLogin(); ns.Contribute.OnLogin()
+      ns.Options.ApplyDefaultKey()
       ns.RebuildClassArrows()
       if ns.db.welcomed then ns.Welcome.OfferShareNotice() else ns.Welcome.Offer() end
     end
@@ -112,6 +114,7 @@ local function help()
     { " minimap", "help_minimap" },
     { " worldmap", "help_worldmap" },
     { " bosses", "help_bosses" },
+    { " tracker", "help_tracker" },
     { " locate", "help_locate" },
     { " scale <50-150>", "help_scale" },
     { " status", "help_status" },
@@ -131,6 +134,7 @@ local ALIAS = {
   opciones = "options", config = "options", opt = "options", ajustes = "options",
   capas = "layers", bienvenida = "welcome", ["bienvenido"] = "welcome", intro = "welcome",
   jefes = "bosses", boss = "bosses", raros = "bosses",
+  rastreador = "tracker", seguidor = "tracker", bt = "tracker",
   version = "version", ["versión"] = "version", ver = "version", v = "version",
   colector = "collector", recolector = "collector",
   maqueta = "3d", ["3D"] = "3d", ["2d"] = "3d",
@@ -176,6 +180,8 @@ SlashCmdList.DUNGEONMAPS = function(msg)
     ns.WorldMapLayer.RefreshLabels()
     if ns.Atlas.IsShown() then ns.Atlas.Redraw() end
     ns.Print(T("bosses_toggle", yesno(ns.db.bosses)))
+  elseif cmd == "tracker" then
+    if ns.DungeonTracker then ns.DungeonTracker.Toggle() end
   elseif cmd == "locate" then
     ns.db.locate = not ns.db.locate
     refresh()

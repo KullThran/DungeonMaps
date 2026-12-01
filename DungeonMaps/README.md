@@ -56,6 +56,26 @@ dentro de las instancias en el minimapa, en el mapa del mundo y en el atlas de s
     debajo y una marca de hecha, en el registro o lista para entregar. Un clic la marca en el mapa
     (objetivos, quién la da y quién la recoge si están dentro) y enseña quién la da y en qué zona,
     con un botón que pone un punto de ruta (del juego y de TomTom si está), y sus premios.
+  - **Guiarme**, junto a Compartir en la ficha de cada misión: la flecha de TomTom hasta donde
+    toca ir ahora (quien la da o quien la recoge); sin TomTom, el punto de ruta del juego. Si
+    está dentro, el plano.
+  - **Seguir**, en el panel de misiones y en la lista del libro: una ventana flotante fuera del
+    atlas con las misiones de esa mazmorra y sus objetivos (las cadenas, agrupadas bajo su
+    cabecera con sus pasos numerados), que se mueve, recuerda su sitio y se actualiza sola
+    (`QuestFloat.lua`). Clic en una misión: en el mapa y con la flecha de TomTom a la vez.
+  - Los nombres de quien da y recoge cada misión, de los objetos y de los enemigos del botín,
+    en los diez idiomas (`Data/NpcNames.lua`, `tools/find_npc_names.py`, de Wowhead).
+  - La **Feria de la Luna Negra** sigue el calendario del juego (o el de la build si aún no ha
+    cargado): Morja sale donde está la Feria esta semana, o adonde llega la próxima
+    (`Darkmoon.lua`).
+  - **Consejos** de cada misión (escolta, tiempo, no compartible, objeto que te dan, reputación…)
+    de cMaNGOS (`Data/QuestTips.lua`, `tools/find_quest_tips.py`), y lo que se aprende en el
+    juego (cogerla o entregarla siendo fantasma, tiempo y si se comparte), compartido (`T:`).
+  - Las cadenas de misiones van juntas en una tarjeta que se despliega, y **Ver cadena**, abajo a
+    la derecha de la ficha, abre la lista corta de la cadena entera.
+  - Las que aún no se pueden coger porque falta una previa llevan el candado y "Antes: …".
+  - En el índice y la galería del atlas, el libro de misiones de cada mazmorra despliega la
+    lista de todas sus misiones; una, abre el mapa con su ficha.
   - Las que llevas de la instancia en la que estás se marcan solas en el mapa M, el minimapa y el
     atlas (se quita en Opciones › Mapa del mundo).
   - Botín de cada jefe en el orden de los encuentros y lo mejor de los enemigos, con la
@@ -70,8 +90,9 @@ dentro de las instancias en el minimapa, en el mapa del mundo y en el atlas de s
   - Lo que el addon ve al jugar en Forever se suma (`QuestLearn.lua`, `db.qlLearned`). Con la casilla de compartir viajan por el canal del addon (mensajes `M:`,
     `O:` y `L:`; de quien da una misión fuera, solo la zona) y lo recibido (`db.qlShared`) sale
     cuando lo dan dos fuentes. `tools/import_quests_loot.py` lo pasa a los datos.
-- **Atajo de teclado:** en General, un botón para elegir la tecla que abre y cierra las opciones
-  (acción `DUNGEONMAPS_OPTIONS` de `Bindings.xml`; también en el menú Teclado del juego, AddOns).
+- **Atajo de teclado:** Mayús+J por defecto (se pone una sola vez, la primera vez que entras sin tecla
+  para él; si lo cambias o lo quitas se respeta). En General, un botón para elegir la tecla que abre y
+  cierra las opciones (acción `DUNGEONMAPS_OPTIONS` de `Bindings.xml`; también en el menú Teclado del juego, AddOns).
 - **Aliados dentro de la instancia:** los miembros del grupo que también usan Dungeon Maps
   aparecen con el color de su clase en el minimapa, el mapa del mundo y el atlas. Cada uno
   comparte su posición calculada con el grupo por mensajes de addon (como mucho una vez por

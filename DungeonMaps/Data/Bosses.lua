@@ -589,7 +589,7 @@ B[2999] = {
     {3353, 1, "Witherfang", {deDE = "Welkzahn", esES = "Colmimarchito", esMX = "Marchitacolmillos", frFR = "Croc-Flétri", koKR = "쇠퇴송곳니", ptBR = "Sugapresa", ruRU = "Сухожвал", zhCN = "枯牙", zhTW = "枯萎之牙"}, {{-51,-1672.8,61}}, false, 144189, 0},
     {3357, 2, "The Abandoned", {deDE = "Der Verlassene", esES = "El Abandonado", esMX = "El Abandonado", frFR = "L’Abandonné", koKR = "버려진 자", ptBR = "O Abandonado", ruRU = "Покинутый", zhCN = "被遗弃者", zhTW = "被棄者"}, {{-357,-1596.2,62}}, false, 138667, 0},
     {3355, 3, "The Butcher", {deDE = "Der Schlächter", esES = "El Carnicero", esMX = "El Carnicero", frFR = "Le Boucher", koKR = "도살자", ptBR = "O Carniceiro", ruRU = "Мясник", zhCN = "屠夫", zhTW = "屠夫"}, {{-196.5,-1470.3,61}}, false, 144188, 0},
-    {3408, 4, "Lordaeron Captain", {deDE = "Hauptmann von Lordaeron", esES = "Capitán de Lordaeron", esMX = "Capitán de Lordaeron", frFR = "Capitaine de Lordaeron", koKR = "로데론 부대장", ptBR = "Capitão de Lordaeron", ruRU = "Лордеронский капитан", zhCN = "洛丹伦上尉", zhTW = "羅德隆隊長"}, {}, false, 139050, 2},
+    {3408, 4, "Lordaeron Captain", {deDE = "Hauptmann von Lordaeron", esES = "Capitán de Lordaeron", esMX = "Capitán de Lordaeron", frFR = "Capitaine de Lordaeron", koKR = "로데론 부대장", ptBR = "Capitão de Lordaeron", ruRU = "Лордеронский капитан", zhCN = "洛丹伦上尉", zhTW = "羅德隆隊長"}, {{-415.8,-1767.2,63}}, false, 139050, 0},
     {3411, 5, "Viktor the Vile", {deDE = "Viktor der Üble", esES = "Viktor el Abyecto", esMX = "Viktor, el Vil", frFR = "Viktor le Vil", koKR = "비열한 빅토르", ptBR = "Viktor, o Vil", ruRU = "Виктор Вероломный", zhCN = "邪恶的维克多", zhTW = "邪惡的維多"}, {{-389.9,-1510,62}}, false, 139455, 0},
     {3412, 6, "Bjork", {koKR = "비요크", ruRU = "Бьорк", zhCN = "比约克", zhTW = "布喬克"}, {{-391.8,-1800,62}}, false, 144170, 0},
     {3354, 7, "Rath'mael", {frFR = "Rath’mael", koKR = "라스마엘", ruRU = "Рат'маэль", zhCN = "拉斯玛尔", zhTW = "拉斯梅爾"}, {{-310.9,-1547.5,62}}, false, 144175, 0},
@@ -627,10 +627,10 @@ B[3039] = {
 }
 B[3065] = {
   bosses = {
-    {3493, 1, "Faldrim Anvilmar", {esES = "Faldrim Yunquemar", esMX = "Faldrim Yunquemar", frFR = "Faldrim Courbenclume", koKR = "팔드림 앤빌마", ptBR = "Faldrim Sidermar", ruRU = "Фалдрим Старая Наковальня", zhCN = "法德林·安威玛尔", zhTW = "法爾椎‧安威瑪"}, {}, false, 142826, 2},
-    {3495, 2, "Infurnus", {koKR = "인퍼르누스", ruRU = "Инфурий", zhCN = "茵弗努斯", zhTW = "英弗努斯"}, {}, false, 0, 2},
-    {3494, 3, "Plunder", {deDE = "Plünderung", esES = "Saqueo", esMX = "Saqueador", frFR = "Pillage", koKR = "약탈골렘", ptBR = "Butim", ruRU = "Крад", zhCN = "劫掠者", zhTW = "掠奪者"}, {}, false, 142840, 2},
-    {3496, 4, "Durgen Dirgehammer", {esES = "Durgen Martillo Funesto", esMX = "Durgen Martillo de Endecha", frFR = "Durgen Mornemartel", koKR = "드루겐 더지해머", ptBR = "Durgen Martelúgubre", ruRU = "Дарген Сокрушающий Молот", zhCN = "杜根·挽锤", zhTW = "杜爾根‧戴格哈默"}, {}, false, 142837, 2},
+    {3493, 1, "Faldrim Anvilmar", {esES = "Faldrim Yunquemar", esMX = "Faldrim Yunquemar", frFR = "Faldrim Courbenclume", koKR = "팔드림 앤빌마", ptBR = "Faldrim Sidermar", ruRU = "Фалдрим Старая Наковальня", zhCN = "法德林·安威玛尔", zhTW = "法爾椎‧安威瑪"}, {{-28.9,-46.4,500}}, false, 142826, 0},
+    {3495, 2, "Infurnus", {koKR = "인퍼르누스", ruRU = "Инфурий", zhCN = "茵弗努斯", zhTW = "英弗努斯"}, {{165.5,-142.1,486}}, false, 0, 0},
+    {3494, 3, "Plunder", {deDE = "Plünderung", esES = "Saqueo", esMX = "Saqueador", frFR = "Pillage", koKR = "약탈골렘", ptBR = "Butim", ruRU = "Крад", zhCN = "劫掠者", zhTW = "掠奪者"}, {{26.1,-160.4,500}}, false, 142840, 0},
+    {3496, 4, "Durgen Dirgehammer", {esES = "Durgen Martillo Funesto", esMX = "Durgen Martillo de Endecha", frFR = "Durgen Mornemartel", koKR = "드루겐 더지해머", ptBR = "Durgen Martelúgubre", ruRU = "Дарген Сокрушающий Молот", zhCN = "杜根·挽锤", zhTW = "杜爾根‧戴格哈默"}, {{-0.2,-298,500}}, false, 142837, 0},
   },
   rares = {
   },

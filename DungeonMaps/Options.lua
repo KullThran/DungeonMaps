@@ -27,15 +27,21 @@ local LOGO = "Interface\\AddOns\\DungeonMaps\\Media\\Logo"   -- 512x256: aro, ma
 local ICON = "Interface\\AddOns\\DungeonMaps\\Media\\Icon"
 local WIDTH, HEIGHT = 1220, 720
 local SIDE_W = 214     -- barra lateral con el logo y las pestañas
+local SIDE_MIN = 66    -- la barra plegada (db.sideCollapsed): solo los iconos de las pestañas
+local function sideW() return (ns.db and ns.db.sideCollapsed) and SIDE_MIN or SIDE_W end
 local TOP_H = 30       -- barra de título del marco metálico
+local RIBBON_H = 36    -- la cinta «DUNGEON MAPS» en la barra de título, con la barra lateral plegada
 local CONTENT_TOP = 78 -- donde empiezan las páginas (bajo su título)
+local RIGHT_PAD = 10   -- aire entre el contenido y el marco a la derecha
 -- icono de cada pestaña: atlas del cliente o archivo de Interface\Icons
 local TAB_ICON = {
   atlas = { atlas = "dungeon" },
-  general = { file = "Interface\\Icons\\INV_Misc_Gear_01" },
-  worldmap = { file = "Interface\\Icons\\INV_Misc_Map_01" },
-  minimap = { file = "Interface\\Icons\\INV_Misc_Spyglass_03" },
-  locator = { file = "Interface\\Icons\\Ability_Hunter_Pathfinding" },
+  tiers = { file = "Interface\\Icons\\INV_Chest_Plate03" },
+  onyxia = { file = "Interface\\Icons\\INV_Misc_Head_Dragon_Red" },
+  general = { file = "Interface\\Icons\\Trade_Engineering" },
+  worldmap = { file = "Interface\\Icons\\INV_Misc_Map02" },
+  minimap = { file = "Interface\\Icons\\INV_Misc_Map_01" },
+  locator = { file = "Interface\\Icons\\INV_Misc_EngGizmos_20" },
   about = { file = "Interface\\Icons\\INV_Misc_Book_09" },
 }
 local AMBER = { 0.95, 0.78, 0.40 }
@@ -58,15 +64,31 @@ local function apply(key)
   elseif key == "portals" or key == "exteriorAlpha" or key == "zoneBorders" then
     ns.MinimapLayer.Refresh(); ns.WorldMapLayer.Update()
   elseif key == "locate" then ns.Refresh()
-  elseif key == "bosses" then ns.WorldMapLayer.RefreshLabels()
+  elseif key == "bosses" then ns.WorldMapLayer.RefreshLabels(); ns.WorldMapLayer.Update()
+  elseif key == "rares" or key == "patrols" or key == "questMarks" or key == "allies" then
+    -- lo que se pinta en el mapa del mundo y en el minimapa: se vuelve a dibujar ya
+    ns.MinimapLayer.Refresh(); ns.WorldMapLayer.Update()
+  elseif key == "bossModel" then
+    if ns.db.bossModel == false and ns.BossModel and ns.BossModel.Hide then ns.BossModel.Hide() end
   elseif key == "minimapButton" then ns.MinimapButton.Refresh()
   elseif key == "arrowScale" then ns.ApplyArrowScale()
   elseif key == "highContrast" then O.ApplyContrast()
+  elseif key == "giverMarks" then
+    if ns.QuestMarkers then ns.QuestMarkers._dirty() end
+    if ns.QuestLoot and ns.QuestLoot.Refresh then ns.QuestLoot.Refresh() end
+    ns.MinimapLayer.Refresh(); ns.WorldMapLayer.Update()
+  elseif key == "bossTracker" then
+    -- marcarla también lo reabre si lo cerraste con su X
+    if ns.DungeonTracker then
+      if ns.db.bossTracker ~= false then ns.DungeonTracker.Open()
+      else ns.DungeonTracker.Refresh(); ns.DungeonTracker.Update(true) end
+    end
   elseif key == "questTracker" or key == "extraClass" then
     if ns.QuestLoot and ns.QuestLoot.Refresh then ns.QuestLoot.Refresh() end
     if ns.QuestTracker and ns.QuestTracker.Refresh then ns.QuestTracker.Refresh() end
   end
-  if ns.Atlas.IsShown() then ns.Atlas.Redraw() end
+  -- el atlas: sus botones (plantas, rastro, 3D) dicen lo mismo que las opciones
+  if ns.Atlas.IsShown() then ns.Atlas.Refresh(); ns.Atlas.Redraw() end
 end
 
 local function click()
@@ -241,8 +263,12 @@ local function check(parent, text, tip, get, set, key, width)
   end
   local fs = label(b, 14, INK)
   fs:SetPoint("LEFT", box, "RIGHT", forever and 8 or 6, 0)
-  fs:SetPoint("RIGHT")
+  -- un texto largo (alemán, francés, ruso...) se parte en líneas y la casilla crece con él
+  local gap = forever and 32 or 30
+  fs:SetWidth((width or 300) - gap)
   fs:SetText(text)
+  local th = fs:GetStringHeight() or 16
+  if th > 20 then b:SetHeight(math.ceil(th) + 8) end
   local hover = false
   local function paint()
     local on = get() and true or false
@@ -343,11 +369,18 @@ local function numeric(parent, text, key, lo, hi, step, fmt, width)
   local show = type(fmt) == "function" and fmt or function(v) return fmt:format(v) end
   local f = CreateFrame("Frame", nil, parent)
   f:SetSize(width or 300, 46)
+  -- con ratón, para que salga su ayuda (la de la opción) al pasar por el nombre
+  f:EnableMouse(true)
   local name = label(f, 14, INK)
   name:SetPoint("TOPLEFT")
+  -- el nombre no pisa el valor de la derecha: si no cabe, se parte y la opción crece
+  name:SetWidth((width or 300) - 64)
   name:SetText(text)
+  local nh = name:GetStringHeight() or 16
+  if nh > 20 then f:SetHeight(46 + math.ceil(nh) - 17) end
   local value = label(f, 14, AMBER)
   value:SetPoint("TOPRIGHT")
+  value:SetJustifyH("RIGHT")
   local s = slider(f, (width or 300) - 8, lo, hi, step, function(v)
     ns.db[key] = math.max(lo, math.min(hi, v))
     value:SetText(show(ns.db[key]))
@@ -454,9 +487,10 @@ local function keybind(parent, action, width)
       stop()
       return
     end
+    -- en combate no se puede cambiar un atajo: ni se empieza a esperar la tecla
+    if not waiting and InCombatLockdown and InCombatLockdown() then ns.Print(T("keybind_combat")) return end
     waiting = not waiting
     b:EnableKeyboard(waiting)
-    if b.SetPropagateKeyboardInput then pcall(b.SetPropagateKeyboardInput, b, false) end
     refresh()
   end)
   b:SetScript("OnKeyDown", function(_, key)
@@ -660,7 +694,9 @@ local function dressForever(f)
   bg:SetPoint("BOTTOMRIGHT", -2, 2)
   if not useAtlas(bg, BACKDROP) then return false end
   local info = ns.ForeverArtInfo(BACKDROP) or (C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(BACKDROP))
-  if info and info.width and info.height and info.width > 0 and info.height > 0 then
+  -- recorte del fondo a la proporción de la ventana; f.FitBackdrop() lo rehace si cambia su tamaño
+  function f.FitBackdrop()
+    if not (info and info.width and info.height and info.width > 0 and info.height > 0) then return end
     local l, r, t, b = info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord
     local fw, fh = f:GetWidth(), f:GetHeight()
     if not (fw and fh and fw > 8 and fh > 8) then fw, fh = WIDTH, HEIGHT end
@@ -675,6 +711,7 @@ local function dressForever(f)
     end
     bg:SetTexCoord(l, r, t, b)
   end
+  f.FitBackdrop()
   -- velo: más fuerte con alto contraste (Accesibilidad)
   local veil = f:CreateTexture(nil, "BACKGROUND", nil, -1)
   veil:SetAllPoints(bg)
@@ -724,8 +761,14 @@ local function column(page, x, width)
     rule:SetPoint("TOPLEFT", fs, "BOTTOMLEFT", -4, -3)
     self.y = self.y + 38
   end
-  function col:Check(text, tip, get, set, key) return place(check(page, text, tip, get, set, key, width), 28) end
-  function col:Number(text, key, lo, hi, step, fmt) return place(numeric(page, text, key, lo, hi, step, fmt, width), 46, 8) end
+  function col:Check(text, tip, get, set, key)
+    local b = check(page, text, tip, get, set, key, width)
+    return place(b, math.max(28, b:GetHeight() or 28))
+  end
+  function col:Number(text, key, lo, hi, step, fmt)
+    local f = numeric(page, text, key, lo, hi, step, fmt, width)
+    return place(f, math.max(46, f:GetHeight() or 46), 8)
+  end
   function col:Dropdown(items, get, set) return place(dropdown(page, math.min(width, 240), items, get, set), 32, 8) end
   function col:Link(url) return place(linkBox(page, url, width), 30, 4) end
   -- botones de dos en dos: list = { { texto, alPulsar }, ... }
@@ -749,7 +792,10 @@ local function column(page, x, width)
     fs:SetText(text)
     local b = keybind(page, action, math.max(150, width - (fs:GetStringWidth() or 120) - 16))
     b:SetPoint("TOPLEFT", page, "TOPLEFT", x + width - b:GetWidth(), -self.y)
-    self.y = self.y + 42
+    -- el nombre no se mete bajo el botón: si no cabe, se parte en líneas
+    fs:SetWidth(width - b:GetWidth() - 12)
+    local h = fs:GetStringHeight() or 16
+    self.y = self.y + math.max(42, math.ceil(h) + 18)
     return b
   end
   function col:Text(text, color)
@@ -767,7 +813,7 @@ end
 -- piezas compartidas con el atlas y la bienvenida
 ns.UI = { ART = ART, AMBER = AMBER, INK = INK, INK_SOFT = INK_SOFT, cell = cell, art = art, label = label,
   dress = function(f) return dress(f, true) end, column = column, ICON = ICON,
-  tooltip = tooltip, threeSlice = threeSlice, button = button, click = click }
+  tooltip = tooltip, threeSlice = threeSlice, button = button, click = click, foreverNine = foreverNine }
 
 ---------------------------------------------------------------------------
 -- Páginas
@@ -887,12 +933,21 @@ function BUILD.worldmap(page, L, R)
   R:Header(T("quests_title"))
   R:Check(T("opt_quest_tracker"), T("opt_quest_tracker_tip"),
     function() return db().questTracker ~= false end, function(v) db().questTracker = v end, "questTracker")
+  R:Check(T("opt_boss_tracker"), T("opt_boss_tracker_tip"),
+    function() return db().bossTracker ~= false end, function(v) db().bossTracker = v end, "bossTracker")
+  R:Check(T("opt_giver_marks"), T("opt_giver_marks_tip"),
+    function() return db().giverMarks ~= false end, function(v) db().giverMarks = v end, "giverMarks")
   R:Text(T("opt_extra_class"), INK)
   local QL = ns.QuestLoot
-  local classes = { { "none", T("class_none") } }
-  for _, c in ipairs(QL and QL.CLASSES or {}) do classes[#classes + 1] = { c, QL.ClassName(c) } end
-  local dd = R:Dropdown(classes, function() return db().extraClass or "none" end, function(v)
-    db().extraClass = v ~= "none" and v or nil
+  -- sale elegida tu clase (sus misiones se ven siempre); otra clase añade las suyas
+  local _, mine = ns.Call(UnitClass, "player")
+  local classes = {}
+  if not mine then classes[1] = { "none", T("class_none") } end
+  for _, c in ipairs(QL and QL.CLASSES or {}) do
+    classes[#classes + 1] = { c, c == mine and T("class_yours", QL.ClassName(c)) or QL.ClassName(c) }
+  end
+  local dd = R:Dropdown(classes, function() return db().extraClass or mine or "none" end, function(v)
+    db().extraClass = (v ~= "none" and v ~= mine) and v or nil
     apply("extraClass")
   end)
   tooltip(dd, T("opt_extra_class"), T("opt_extra_class_tip"))
@@ -921,17 +976,19 @@ function BUILD.locator(page, L, R)
   L:Check(T("opt_locate"), T("opt_locate_tip"),
     function() return db().locate ~= false end, function(v) db().locate = v end, "locate")
   L:Text(T("locator_help"))
-  R:Header(T("locator_state"))
+  R:Header(T("opt_locator_state"))
   local live = R:Text("", INK)
   page:HookScript("OnShow", function() page.wait = 0 end)
   page:SetScript("OnUpdate", function(self, elapsed)
     self.wait = (self.wait or 0) - elapsed
     if self.wait > 0 then return end
     self.wait = 0.5
-    local _, map = ns.CurrentInstance()
+    local id, map = ns.CurrentInstance()
     local where = map and ns.MapName(map) or T("other_instance")
-    local state = ns.Locator.IsRunning() and ns.Locator.Status() or T("locator_off")
-    live:SetText(T("instance") .. ": |cfff2c66a" .. where .. "|r\n" .. T("locator_state") .. ": |cfff2c66a" .. state .. "|r")
+    local running = ns.Locator.IsRunning()
+    local state = running and ns.Locator.Status() or T("locator_off")
+    live:SetText(T("instance", id and tostring(id) or "-", "|cfff2c66a" .. where .. "|r") .. "\n"
+      .. T("locator_state", T(running and "running" or "not_running"), "|cfff2c66a" .. state .. "|r"))
   end)
 end
 
@@ -964,7 +1021,12 @@ function BUILD.about(page, L, R)
   R:Text(T("opt_commands"))
 end
 
-local TAB_ORDER = { "atlas", "general", "worldmap", "minimap", "locator", "about" }
+local TAB_ORDER = { "atlas", "tiers", "onyxia", "general", "worldmap", "minimap", "locator", "about" }
+
+-- páginas de todo el ancho, como el atlas (Tiers.lua): conjuntos de tier y llave de Onyxia
+local FULL = setmetatable({}, { __index = function(_, id)
+  return ns.Tiers and ns.Tiers.Builders and ns.Tiers.Builders[id]
+end })
 
 local function selectTab(id)
   current = id
@@ -972,6 +1034,7 @@ local function selectTab(id)
   for tid, page in pairs(pages) do page:SetShown(tid == id) end
   for _, tab in pairs(tabs) do tab.Paint() end
   for _, c in ipairs(controls) do c.refresh() end
+  if ns.Tiers and ns.Tiers.Refresh and FULL[id] then ns.Tiers.Refresh() end
   if frame and frame.heading then frame.heading:SetText(T("tab_" .. id)) end
 end
 
@@ -1064,6 +1127,7 @@ local function buildScaleControl(f)
   local caption = label(f, 12, INK_SOFT)
   caption:SetPoint("BOTTOMLEFT", SIDE_W + 30, 26)
   caption:SetText(T("window_scale"))
+  f.scaleCaption = caption
 
   local value = CreateFrame("EditBox", nil, f)
   value:SetSize(54, 22)
@@ -1167,6 +1231,7 @@ local function buildTab(parent, id)
   fs:SetPoint("LEFT", base, "RIGHT", 10, 0)
   fs:SetPoint("RIGHT", -4, 0)
   fs:SetText(T("tab_" .. id))
+  b.label = fs
   local hover = false
   function b.Paint()
     local on = current == id
@@ -1189,6 +1254,73 @@ local function buildTab(parent, id)
   tooltip(b, T("tab_" .. id), T("tab_" .. id .. "_tip"))
   tabs[id] = b
   return b
+end
+
+-- Logo animado de la barra lateral: las capas de tools/make_logo_compass.py G --animated, en el
+-- marco del logo de 512x256 recortado a lo que ocupa a lo ancho (la cinta, x 52..458). El
+-- resplandor respira, la rosa de la brújula se mece y se asienta como una aguja de verdad (dentro
+-- de su esfera) y el portal de arriba gira despacio. Con "Reducir movimiento" se queda quieto,
+-- igual que el logo fijo (Media/Logo.tga, el de la bienvenida).
+local LOGO_X0, LOGO_X1 = 52, 458
+local LOGO_ROSE = { 281, 110, 128 }      -- centro (x, y) y lado de la pieza en el logo de 512x256
+local LOGO_PORTAL = { 256, 15, 64 }
+local LOGO_DISC = { 256, 102, 75.85 }    -- esfera de la brújula: centro y radio
+local function animatedLogo(parent, width)
+  local k = width / (LOGO_X1 - LOGO_X0)
+  local f = CreateFrame("Frame", nil, parent)
+  f:SetSize(width, math.floor(256 * k + 0.5))
+  local function layer(name, sub)
+    local t = f:CreateTexture(nil, "ARTWORK", nil, sub)
+    t:SetTexture(LOGO .. name)
+    return t
+  end
+  local function whole(name, sub)
+    local t = layer(name, sub)
+    t:SetAllPoints()
+    t:SetTexCoord(LOGO_X0 / 512, LOGO_X1 / 512, 0, 1)
+    return t
+  end
+  local function piece(name, spec, sub)
+    local t = layer(name, sub)
+    t:SetSize(spec[3] * k, spec[3] * k)
+    t:SetPoint("CENTER", f, "TOPLEFT", (spec[1] - LOGO_X0) * k, -spec[2] * k)
+    return t
+  end
+  local glow = whole("Glow", 0)
+  whole("Base", 1)
+  local rose = piece("Rose", LOGO_ROSE, 2)
+  local portal = piece("Portal", LOGO_PORTAL, 3)
+  -- la rosa no se sale de la esfera al mecerse (sin máscaras, se mece menos)
+  local swing = math.rad(10)
+  if f.CreateMaskTexture and rose.AddMaskTexture then
+    pcall(function()
+      local m = f:CreateMaskTexture()
+      m:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+      m:SetSize(LOGO_DISC[3] * 2 * k, LOGO_DISC[3] * 2 * k)
+      m:SetPoint("CENTER", f, "TOPLEFT", (LOGO_DISC[1] - LOGO_X0) * k, -LOGO_DISC[2] * k)
+      rose:AddMaskTexture(m)
+      swing = math.rad(20)
+    end)
+  end
+  local TAU, CYCLE = 2 * math.pi, 7
+  local t, still = 0, false
+  f:SetScript("OnUpdate", function(_, elapsed)
+    if ns.db.reduceMotion then
+      if not still then
+        glow:SetAlpha(1); rose:SetRotation(0); portal:SetRotation(0)
+        still, t = true, 0
+      end
+      return
+    end
+    still = false
+    t = t + (elapsed or 0)
+    glow:SetAlpha(0.7 + 0.3 * math.sin(t * TAU / 3.5))
+    -- la aguja: cada CYCLE s un vaivén que se apaga, como al mover la brújula, y un leve temblor
+    local c = t % CYCLE
+    rose:SetRotation(swing * math.exp(-c / 1.3) * math.sin(c * TAU / 1.25) + math.rad(1.2) * math.sin(t * 1.7))
+    portal:SetRotation(-(t * TAU / 14) % TAU)
+  end)
+  return f
 end
 
 local function build()
@@ -1243,24 +1375,42 @@ local function build()
     if not useAtlas(t, "heavybronze-horz-cornerbracket-" .. c[1] .. "-c60") then t:Hide() end
   end
 
-  local logo = side:CreateTexture(nil, "OVERLAY")
-  logo:SetTexture(LOGO)
-  logo:SetSize(200, 100)
-  logo:SetPoint("TOP", side, "TOP", 0, -4)
+  local logo = animatedLogo(side, SIDE_W - 8)
+  logo:SetPoint("TOP", side, "TOP", 0, -2)
+  logo:SetFrameLevel(side:GetFrameLevel() + 2)
 
-  local prev
+  local prev, first
   for _, id in ipairs(TAB_ORDER) do
     local b = buildTab(side, id)
-    if prev then b:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -2)
-    else b:SetPoint("TOPLEFT", side, "TOPLEFT", 12, -118) end
+    if prev then b:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -2) else first = b end
     prev = b
   end
 
+  -- flechita para plegar la barra (solo los iconos de las pestañas) o desplegarla
+  local fold = CreateFrame("Button", nil, side)
+  fold:SetSize(26, 26)
+  fold:SetFrameLevel(side:GetFrameLevel() + 10)
+  fold:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+  f.fold = fold
+  -- con la barra plegada no hay logo: arriba queda solo el pergamino de la ventana
+
   -- barra de título: el nombre del addon, como las ventanas del juego
   local title = label(f, 14, AMBER, ns.FONT_TITLE)
-  title:SetPoint("TOP", f, "TOP", SIDE_W / 2, -7)
   title:SetJustifyH("CENTER")
   title:SetText(ns.NAME)
+  -- con la barra plegada, en lugar del nombre: la cinta de pergamino del logo («DUNGEON MAPS»),
+  -- la de Media/LogoBase (x 56..452, y 170..254 de 512x256) con una sombra oscura bajo las letras para
+  -- que se lean a ese tamaño: Media/LogoRibbon (396x84 arriba a la izquierda de 512x128), en el centro
+  -- de la barra de título
+  local ribbon = CreateFrame("Frame", nil, f)
+  ribbon:SetSize(math.floor(RIBBON_H * 396 / 84 + 0.5), RIBBON_H)
+  ribbon:SetFrameLevel(f:GetFrameLevel() + 20)
+  ribbon.tex = ribbon:CreateTexture(nil, "ARTWORK")
+  ribbon.tex:SetAllPoints()
+  ribbon.tex:SetTexture(LOGO .. "Ribbon")
+  ribbon.tex:SetTexCoord(0, 396 / 512, 0, 84 / 128)
+  ribbon:Hide()
+  f.ribbon = ribbon
 
   local close
   if UIPanelCloseButton or (C_Texture and C_Texture.GetAtlasInfo) then
@@ -1268,9 +1418,11 @@ local function build()
     if ok then close = b end
   end
   if close then
-    -- dentro de la barra de título, sin pisar el marco metálico
-    close:SetSize(24, 24)
-    close:SetPoint("TOPRIGHT", -8, -3)
+    -- centrada en la banda oscura de la barra de título (entre sus dos filos dorados, a 10 y 27
+    -- px del borde de arriba) y pegada a la esquina, con el mismo aire arriba, abajo y a la derecha.
+    -- El dibujo del botón ocupa ~11/12 de su caja y va 1/16 más arriba que su centro.
+    close:SetSize(20, 20)
+    close:SetPoint("TOPRIGHT", -2, -10)
     close:SetFrameLevel(f:GetFrameLevel() + 30)
     close:SetScript("OnClick", function() f:Hide() end)
   else
@@ -1287,11 +1439,8 @@ local function build()
 
   -- título de la página abierta, encima del contenido
   local heading = label(f, 22, AMBER, ns.FONT_TITLE)
-  heading:SetPoint("TOPLEFT", SIDE_W + 34, -TOP_H - 12)
   f.heading = heading
   local rule = sectionRule(f, 12)
-  rule:SetPoint("TOPLEFT", SIDE_W + 24, -CONTENT_TOP + 14)
-  rule:SetPoint("TOPRIGHT", -24, -CONTENT_TOP + 14)
 
   -- páginas: el atlas ocupa todo el contenido; las demás, dos columnas con aire entre ellas
   local MARGIN, GAP = 46, 56
@@ -1300,9 +1449,14 @@ local function build()
     local page = CreateFrame("Frame", nil, f)
     page:Hide()
     if id == "atlas" then
+      -- a la derecha, el mismo aire que a la izquierda tras el divisor de la barra lateral
       page:SetPoint("TOPLEFT", SIDE_W + 18, -CONTENT_TOP)
-      page:SetPoint("BOTTOMRIGHT", -20, 58)
+      page:SetPoint("BOTTOMRIGHT", -RIGHT_PAD, 58)
       ns.Atlas.Build(page)
+    elseif FULL[id] then
+      page:SetPoint("TOPLEFT", SIDE_W + 30, -CONTENT_TOP - 6)
+      page:SetPoint("BOTTOMRIGHT", -RIGHT_PAD - 18, 58)
+      FULL[id](page)
     else
       page:SetPoint("TOPLEFT", SIDE_W + MARGIN, -CONTENT_TOP - 10)
       page:SetPoint("BOTTOMRIGHT", -MARGIN, 58)
@@ -1316,11 +1470,83 @@ local function build()
   -- barra de abajo: tamaño de la ventana
   local bottom = art(f, "ARTWORK", 128, 176, 128, 16)
   bottom:SetHeight(12)
-  bottom:SetPoint("BOTTOMLEFT", SIDE_W + 24, 46)
-  bottom:SetPoint("BOTTOMRIGHT", -24, 46)
   buildScaleControl(f)
+
+  -- todo lo que depende del ancho de la barra lateral (plegada o no)
+  local function layout()
+    local w = sideW()
+    local folded = w < SIDE_W
+    side:SetWidth(w)
+    if not ns.SetForeverArtPart(sideBg, "heavybronze-frame-background-c60", 0, 0, w / 1024, (HEIGHT - TOP_H) / 1024) then
+      sideBg:SetAllPoints()
+    end
+    logo:SetShown(not folded)
+    first:ClearAllPoints()
+    if folded then first:SetPoint("TOPLEFT", side, "TOPLEFT", 6, -44)
+    else first:SetPoint("TOPLEFT", logo, "BOTTOMLEFT", 8, -8) end
+    for _, b in pairs(tabs) do
+      b:SetWidth(folded and (TAB_FRAME_W + 8) or (SIDE_W - 24))
+      b.label:SetShown(not folded)
+    end
+    fold:ClearAllPoints()
+    if folded then fold:SetPoint("TOP", side, "TOP", 0, -10)
+    else fold:SetPoint("TOPRIGHT", side, "TOPRIGHT", -8, -6) end
+    local arrow = folded and "NextPage" or "PrevPage"
+    fold:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. arrow .. "-Up")
+    fold:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. arrow .. "-Down")
+    title:ClearAllPoints()
+    title:SetPoint("TOP", f, "TOP", w / 2, -7)
+    title:SetShown(not folded)
+    ribbon:ClearAllPoints()
+    ribbon:SetPoint("CENTER", f, "TOP", w / 2, -17)
+    ribbon:SetShown(folded)
+    heading:ClearAllPoints()
+    heading:SetPoint("TOPLEFT", w + 34, -TOP_H - 12)
+    rule:ClearAllPoints()
+    rule:SetPoint("TOPLEFT", w + 24, -CONTENT_TOP + 14)
+    rule:SetPoint("TOPRIGHT", -RIGHT_PAD - 4, -CONTENT_TOP + 14)
+    for id, page in pairs(pages) do
+      page:ClearAllPoints()
+      if id == "atlas" then
+        page:SetPoint("TOPLEFT", w + 18, -CONTENT_TOP)
+        page:SetPoint("BOTTOMRIGHT", -RIGHT_PAD, 58)
+      elseif FULL[id] then
+        page:SetPoint("TOPLEFT", w + 30, -CONTENT_TOP - 6)
+        page:SetPoint("BOTTOMRIGHT", -RIGHT_PAD - 18, 58)
+      else
+        -- las dos columnas, centradas en el sitio que queda
+        local x = w + MARGIN + math.floor((SIDE_W - w) / 2)
+        page:SetPoint("TOPLEFT", x, -CONTENT_TOP - 10)
+        page:SetPoint("BOTTOMRIGHT", -MARGIN, 58)
+      end
+    end
+    bottom:ClearAllPoints()
+    bottom:SetPoint("BOTTOMLEFT", w + 24, 46)
+    bottom:SetPoint("BOTTOMRIGHT", -RIGHT_PAD - 4, 46)
+    if f.scaleCaption then
+      f.scaleCaption:ClearAllPoints()
+      f.scaleCaption:SetPoint("BOTTOMLEFT", w + 30, 26)
+    end
+    if ns.Atlas and ns.Atlas.Redraw and current == "atlas" then ns.Atlas.Redraw() end
+  end
+  f.Layout = layout
+  fold:SetScript("OnClick", function()
+    ns.db.sideCollapsed = not ns.db.sideCollapsed or nil
+    if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB or 841) end
+    layout()
+    if GameTooltip then GameTooltip:Hide() end
+  end)
+  fold:SetScript("OnEnter", function(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(T(ns.db.sideCollapsed and "side_expand" or "side_collapse"), 1, 1, 1)
+    GameTooltip:AddLine(T("side_fold_tip"), 0.85, 0.82, 0.75, true)
+    GameTooltip:Show()
+  end)
+  fold:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  layout()
   local hint = label(f, 11, INK_SOFT)
-  hint:SetPoint("BOTTOMRIGHT", -32, 28)
+  hint:SetPoint("BOTTOMRIGHT", -RIGHT_PAD - 12, 28)
   hint:SetText(T("window_scale_hint"))
 
   f:SetScript("OnShow", function(self)
@@ -1343,7 +1569,10 @@ local function buildSettingsPanel()
   sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
   sub:SetText(T("opt_subtitle"))
   local open = button(panel, T("open_window"), function()
-    if SettingsPanel and SettingsPanel.Close then pcall(SettingsPanel.Close, SettingsPanel) end
+    -- cerrar el panel de Blizzard desde un addon en combate puede manchar su gestor de paneles
+    if SettingsPanel and SettingsPanel.Close and not (InCombatLockdown and InCombatLockdown()) then
+      pcall(SettingsPanel.Close, SettingsPanel)
+    end
     O.Open()
   end)
   open:SetPoint("TOPLEFT", sub, "BOTTOMLEFT", 0, -16)
@@ -1375,15 +1604,37 @@ function O.Toggle()
 end
 
 function O.Close() if frame then frame:Hide() end end
+O._apply = apply   -- para las pruebas: lo que hace cada casilla al cambiarla
 
 function O.CurrentTab() return frame and frame:IsShown() and current or nil end
 
 function O.IsShown() return frame and frame:IsShown() or false end
 
--- atajo de teclado (Bindings.xml)
+-- atajo por defecto: Mayús+J, puesto una sola vez (la primera vez que entras con el addon y sin
+-- tecla para él). Si luego lo cambias o lo quitas, se respeta: no se vuelve a poner.
+O.DEFAULT_KEY = "SHIFT-J"
+function O.ApplyDefaultKey()
+  local action = "DUNGEONMAPS_OPTIONS"
+  if not ns.db or ns.db.defaultKeyDone or not (GetBindingKey and SetBinding and GetBindingAction) then return end
+  if InCombatLockdown and InCombatLockdown() then return end -- en combate no se puede: a la próxima
+  ns.db.defaultKeyDone = true
+  if GetBindingKey(action) then return end
+  local key = O.DEFAULT_KEY
+  local text = (GetBindingText and GetBindingText(key, "KEY_")) or key
+  local old = GetBindingAction(key)
+  if old and old ~= "" and old ~= action then
+    ns.Print(T("keybind_replaced", text, _G["BINDING_NAME_" .. old] or old))
+  end
+  SetBinding(key, action)
+  saveBindings()
+  ns.Print(T("keybind_default", text))
+end
+
+-- atajo de teclado (Bindings.xml): abre la ventana en el Atlas (en la mazmorra en la que estés);
+-- con la ventana en otra pestaña pasa al Atlas, y con el Atlas a la vista la cierra
 function DungeonMaps_ToggleOptions()
-  if frame and frame:IsShown() and current ~= "atlas" then frame:Hide() return end
-  O.Open(current ~= "atlas" and current or "general")
+  if frame and frame:IsShown() and current == "atlas" then frame:Hide() return end
+  if ns.Atlas and ns.Atlas.Toggle then ns.Atlas.Toggle() else O.Open("general") end
 end
 
 -- compartimento de addons (botón de addons junto al minimapa)
