@@ -101,107 +101,8 @@ local function noChannel()
   end
 end
 
--- El canal va detrás de los del jugador. Abrirlo nada más entrar, antes de que el juego le
--- devuelva General, Comercio, Defensa local..., le quitaba el /1 (aviso de un jugador, 1.5.0).
--- Por eso se espera a que su lista de canales lleve CALM s sin cambiar (MAX_WAIT s como mucho)
--- y, si aun así el nuestro queda delante de alguno, se pasa al final de uno en uno.
-local CALM, MAX_WAIT = 3, 30
-local MAX_SWAPS = 12          -- cambios de sitio por sesión (por si otro addon también quiere el final)
-local seated, seatWaiting = false, false
-local seatSig, seatSince, initAt
-local afterSeat = {}          -- lo que espera a que se pueda abrir el canal
-
-local function clock() return GetTime and GetTime() or 0 end
-
--- canales del jugador, sin el nuestro: { { número, nombre }, ... }
-local function otherChannels()
-  local out = {}
-  local ok, t = pcall(function() return { GetChannelList() } end)
-  if not ok or type(t) ~= "table" then return out end
-  -- GetChannelList da número, nombre y, según el cliente, si está desactivado
-  for i = 1, #t - 1 do
-    local id, name = ns.Plain(t[i]), ns.Plain(t[i + 1])
-    if type(id) == "number" and type(name) == "string" and name:lower() ~= CHANNEL:lower() then
-      out[#out + 1] = { id, name }
-    end
-  end
-  return out
-end
-
-local function seatPoll()
-  if seated then return end
-  local list = otherChannels()
-  local parts = {}
-  for i, c in ipairs(list) do parts[i] = c[1] .. "=" .. c[2] end
-  local sig, t = table.concat(parts, ";"), clock()
-  initAt = initAt or t
-  if sig ~= seatSig then seatSig, seatSince = sig, t end
-  if (#list > 0 and t - seatSince >= CALM) or t - initAt >= MAX_WAIT then
-    seated, seatWaiting = true, false
-    local fns = afterSeat
-    afterSeat = {}
-    for _, fn in ipairs(fns) do fn() end
-    return
-  end
-  C_Timer.After(0.5, seatPoll)
-end
-
-local function whenSeated(fn)
-  if seated then return fn() end
-  for _, f in ipairs(afterSeat) do if f == fn then return end end
-  afterSeat[#afterSeat + 1] = fn
-  if not seatWaiting then
-    seatWaiting = true
-    seatPoll()
-  end
-end
-
--- Pasa el canal detrás de todos: lo cambia por el siguiente número, espera a verlo cambiado
--- en la lista y repite. Sin la función del cliente para reordenar, se queda donde esté.
-local swaps, settling = 0, false
-local swappedFrom, swapChecks
-local settleSoon
-
-local function settle()
-  settling = false
-  local swap = C_ChatInfo and C_ChatInfo.SwapChatChannelsByChannelIndex
-  local mine = chanIndex()
-  if not (mine and type(swap) == "function") or swaps >= MAX_SWAPS then return end
-  if InCombatLockdown and InCombatLockdown() then return end   -- PLAYER_REGEN_ENABLED vuelve
-  if swappedFrom then
-    if mine == swappedFrom then
-      -- el último cambio aún no se ve: nunca repetirlo, que lo desharía
-      swapChecks = swapChecks + 1
-      if swapChecks >= 5 then swaps = MAX_SWAPS return end   -- el cliente no lo hace: se deja
-      return settleSoon()
-    end
-    swappedFrom = nil
-  end
-  local nextId
-  for _, c in ipairs(otherChannels()) do
-    if c[1] > mine and (not nextId or c[1] < nextId) then nextId = c[1] end
-  end
-  if not nextId then return end
-  swaps = swaps + 1
-  swappedFrom, swapChecks = mine, 0
-  pcall(swap, mine, nextId)
-  settleSoon()
-end
-
-settleSoon = function()
-  if not seated then return whenSeated(settleSoon) end
-  if settling then return end
-  settling = true
-  C_Timer.After(1, settle)
-end
-
 local function join()
-  if chanIndex() then
-    C.noChannel = false
-    return settleSoon()
-  end
-  if not seated then return whenSeated(join) end
-  if not allowed() then return end
+  if chanIndex() then C.noChannel = false return end
   if not JoinTemporaryChannel then return noChannel() end
   local ok, _, name = pcall(JoinTemporaryChannel, CHANNEL)
   if not ok or not name then return noChannel() end
@@ -213,7 +114,6 @@ local function join()
       if f then pcall(ChatFrame_RemoveChannel, f, CHANNEL) end
     end
   end
-  settleSoon()
 end
 
 local function leave()
@@ -510,18 +410,10 @@ function C.OnPortrait(id, enc, display)
   flush()
 end
 
--- al entrar: anuncia el resumen y envía lo que tengo, de uno en uno (una vez abierto el canal,
--- que espera a los del jugador)
-local announce
-
+-- al entrar: anuncia el resumen y envía lo que tengo, de uno en uno
 function C.OnLogin()
   if sessionDone or not allowed() then return end
   sessionDone = true
-  whenSeated(announce)
-end
-
-announce = function()
-  if not allowed() then return end
   join()
   local dest = mainTarget()
   if not dest then return end
@@ -631,15 +523,9 @@ function C.Init()
       onMessage(a1, a2, a3, a4)
     elseif event == "PLAYER_REGEN_ENABLED" then
       flush()
-      if seated and chanIndex() then settleSoon() end
     elseif event == "CHANNEL_UI_UPDATE" then
-      -- otro canal nuevo (al cambiar de zona, o uno del jugador) lo deja detrás del nuestro
-      if chanIndex() then
-        C.noChannel = false
-        if seated then settleSoon() end
-      end
+      if chanIndex() then C.noChannel = false end
     end
   end)
-  initAt = clock()
   C.Prune()
 end
