@@ -2,12 +2,20 @@
 local ADDON, ns = ...
 
 ns.NAME = "Dungeon Maps"
-ns.VERSION = "1.4.1"
+ns.VERSION = "1.5.0"
 
 -- Los datos (Data/*.lua) se cargan antes; si faltan, el addon sigue funcionando sin mapas
 ns.Maps = ns.Maps or {}
 ns.Anchors = ns.Anchors or {}
 ns.BossData = ns.BossData or {}
+
+-- «Nivel 52-60» (o «Nivel 60») de una instancia (Data/Levels.lua); nil si no se sabe
+function ns.LevelText(id)
+  local lv = ns.Levels and id and ns.Levels[id]
+  if not lv then return nil end
+  if lv[1] == lv[2] then return ns.T("lvl_one", lv[1]) end
+  return ns.T("lvl_range", lv[1], lv[2])
+end
 
 -- Paleta del cartógrafo
 ns.INK       = { 0.24, 0.16, 0.09 }   -- tinta sepia oscura
@@ -19,9 +27,8 @@ ns.SEPIA     = { 0.92, 0.80, 0.58 }   -- tinte para las teselas del juego
 ns.FONT_TITLE = ns.FONT_OVERRIDE or "Fonts\\MORPHEUS.TTF"
 ns.FONT_TEXT  = ns.FONT_OVERRIDE or "Fonts\\FRIZQT__.TTF"
 
-local issecretvalue = issecretvalue
-
 function ns.IsSecret(v)
+  local issecretvalue = issecretvalue
   if not issecretvalue then return false end
   local ok, r = pcall(issecretvalue, v)
   return (not ok) or (r and true or false)

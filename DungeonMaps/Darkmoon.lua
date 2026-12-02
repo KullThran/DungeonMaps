@@ -85,9 +85,15 @@ local function openCalendar()
   pcall(C_Calendar.OpenCalendar)
 end
 
+-- dentro de las instancias el calendario devuelve valores secretos: compararlos o sumarlos da error,
+-- así que solo se usa lo legible (ns.Plain) y lo demás cuenta como «sin dato»
+local function P(v) return ns.Plain(v) end
+
 local function timeOf(t, endOfDay)
-  if type(t) ~= "table" or not (t.year and t.month and t.monthDay) then return nil end
-  return stamp(t.year, t.month, t.monthDay, t.hour or (endOfDay and 24 or 0), t.minute)
+  if type(t) ~= "table" then return nil end
+  local y, m, d = P(t.year), P(t.month), P(t.monthDay)
+  if not (y and m and d) then return nil end
+  return stamp(y, m, d, P(t.hour) or (endOfDay and 24 or 0), P(t.minute))
 end
 
 -- las Ferias que trae el calendario (este mes, el anterior y los dos siguientes), o nil
@@ -97,15 +103,17 @@ local function fromCalendar()
   local found = {}
   for offset = -1, 2 do
     local okInfo, info = pcall(C.GetMonthInfo, offset)
-    if okInfo and type(info) == "table" and info.year and info.month and info.numDays then
-      for day = 1, info.numDays do
+    local year, month, numDays
+    if okInfo and type(info) == "table" then year, month, numDays = P(info.year), P(info.month), P(info.numDays) end
+    if year and month and tonumber(numDays) then
+      for day = 1, tonumber(numDays) do
         local okN, n = pcall(C.GetNumDayEvents, offset, day)
-        for i = 1, (okN and tonumber(n) or 0) do
+        for i = 1, (okN and tonumber(P(n)) or 0) do
           local okE, e = pcall(C.GetDayEvent, offset, day, i)
-          local id = okE and type(e) == "table" and e.eventID
+          local id = okE and type(e) == "table" and P(e.eventID)
           if id == ELWYNN or id == MULGORE then
-            local s = timeOf(e.startTime) or stamp(info.year, info.month, day, 0)
-            local f = timeOf(e.endTime, true) or stamp(info.year, info.month, day, 24)
+            local s = timeOf(e.startTime) or stamp(year, month, day, 0)
+            local f = timeOf(e.endTime, true) or stamp(year, month, day, 24)
             local last = found[#found]
             if last and last.id == id and s <= last.stop + 1440 then
               if f > last.stop then last.stop = f end

@@ -27,6 +27,7 @@ local DEFAULTS = {
   language = "auto",   -- idioma del addon ("auto" = el del juego)
   windowScale = 1,     -- tamaño de la ventana de opciones (50-150 %)
   atlas3d = false,     -- atlas en 3D (maqueta)
+  atlasSort = "level", -- orden del atlas: "level" (por nivel de entrada) o "name" (alfabético)
   arrowStyle = "wow",   -- flecha del jugador: wow, wowhd, wowclass, dmaps, class, gold
   arrowScale = 1,      -- tamaño de la flecha (0,5 a 2)
   smoothing = 1,       -- suavidad del movimiento de la flecha (0,5 a 2; más = más suave y con más retraso)

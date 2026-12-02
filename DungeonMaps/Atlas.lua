@@ -32,6 +32,7 @@ local selected
 local canvas, mapArea, marker, arrow, scaleBar, scaleText, mapTitle, mapSub
 local maq, compass, hintText -- maqueta 3D (Maqueta.lua), rosa de los vientos y ayuda del ratón
 local bossList
+local sortBtn               -- orden de la galería y el índice (db.atlasSort)
 local listToggle, listTools -- plegar el índice (db.atlasListHidden): su botón y el buscador con los filtros
 -- el índice de texto va plegado salvo que lo despliegues (db.atlasListHidden == false)
 local function listHidden() return not (ns.db and ns.db.atlasListHidden == false) end
@@ -395,13 +396,27 @@ local function collect()
   for id, m in pairs(ns.Maps or {}) do
     local name = ns.MapName(m)
     entries[#entries + 1] = { id = id, map = m, name = name, kind = kindOf(m), locked = unconfirmed(id),
-      search = (name .. " " .. (m.name or "")):lower() }
+      level = ns.Levels and ns.Levels[id], search = (name .. " " .. (m.name or "")):lower() }
   end
+end
+
+-- orden (db.atlasSort): por tipo y dentro de cada uno por nivel de entrada (Data/Levels.lua; las que no
+-- tienen nivel, al final) o por nombre
+local function sortByLevel() return not (ns.db and ns.db.atlasSort == "name") end
+local function sortEntries()
+  local byLevel = sortByLevel()
   table.sort(entries, function(a, b)
     if a.kind ~= b.kind then return a.kind < b.kind end
+    if byLevel and (a.level or b.level) then
+      if not a.level or not b.level then return a.level ~= nil end
+      if a.level[1] ~= b.level[1] then return a.level[1] < b.level[1] end
+      if a.level[2] ~= b.level[2] then return a.level[2] < b.level[2] end
+    end
     return a.name < b.name
   end)
 end
+
+local function levelText(e) return ns.LevelText(e.id) end
 
 local function visible(e)
   if filter ~= "all" and e.kind ~= filter then return false end
@@ -422,8 +437,29 @@ local function paintCard(e)
   local hasQuests = nQuests > 0
   if c.quests then c.quests:SetShown(hasQuests) end
   if e.gcard and e.gcard.quests then
-    e.gcard.quests:SetShown(hasQuests)
-    if e.gcard.qnum then e.gcard.qnum:SetText(hasQuests and (nQuests == 1 and T("gal_quest") or T("gal_quests", nQuests)) or "") end
+    local g = e.gcard
+    g.quests:SetShown(hasQuests)
+    if g.qnum then g.qnum:SetText(hasQuests and (nQuests == 1 and T("gal_quest") or T("gal_quests", nQuests)) or "") end
+    -- el nivel: debajo del número de misiones, «(Nivel 52-60)», o solo en la esquina si no tiene misiones
+    local lvl = levelText(e)
+    if g.lvl then
+      g.lvl:ClearAllPoints()
+      g.qnum:ClearAllPoints()
+      g.lvlFade:SetShown(lvl ~= nil and not hasQuests)
+      if lvl and hasQuests then
+        g.qnum:SetPoint("BOTTOMLEFT", g.quests, "RIGHT", 5, -1)
+        g.lvl:SetPoint("TOPLEFT", g.quests, "RIGHT", 5, -1)
+        g.lvl:SetText("(" .. lvl .. ")")
+        local wq, wl = g.qnum:GetStringWidth() or 0, g.lvl:GetStringWidth() or 0
+        g.qfade:SetPoint("RIGHT", wl > wq and g.lvl or g.qnum, "RIGHT", 16, 0)
+      else
+        g.qnum:SetPoint("LEFT", g.quests, "RIGHT", 5, 0)
+        g.qfade:SetPoint("RIGHT", g.qnum, "RIGHT", 16, 0)
+        g.lvl:SetPoint("BOTTOMLEFT", g.img, "BOTTOMLEFT", 8, 9)
+        g.lvl:SetText(lvl or "")
+      end
+      g.lvl:SetShown(lvl ~= nil)
+    end
   end
   local on, here = selected == e.id, hereID == e.id
   if c.plate then
@@ -583,6 +619,24 @@ local function buildGalleryCard(parent, e)
   fade:SetPoint("LEFT", g.quests, "CENTER", -6, 0)
   fade:SetPoint("RIGHT", g.qnum, "RIGHT", 16, 0)
   g.qfade = fade
+  -- el rango de nivel (Data/Levels.lua): paintCard lo pone bajo el número de misiones o, sin misiones, solo
+  local lvlF = CreateFrame("Frame", nil, g)
+  lvlF:SetAllPoints(img)
+  lvlF:SetFrameLevel(g.quests:GetFrameLevel() + 1)
+  g.lvl = lvlF:CreateFontString(nil, "OVERLAY")
+  g.lvl:SetFont(ns.FONT_TEXT, 11, "OUTLINE")
+  g.lvl:SetShadowOffset(1, -1)
+  g.lvl:SetShadowColor(0, 0, 0, 1)
+  g.lvl:SetTextColor(0.86, 0.80, 0.66)
+  g.lvl:Hide()
+  local lfade = lvlF:CreateTexture(nil, "BACKGROUND")
+  lfade:SetTexture("Interface\\AddOns\\DungeonMaps\\Media\\SoftShadow")
+  lfade:SetVertexColor(1, 1, 1, 0.85)
+  lfade:SetHeight(26)
+  lfade:SetPoint("LEFT", g.lvl, "LEFT", -12, 0)
+  lfade:SetPoint("RIGHT", g.lvl, "RIGHT", 14, 0)
+  lfade:Hide()
+  g.lvlFade = lfade
   g:SetScript("OnEnter", function() g.hover = true; paintCard(e) end)
   g:SetScript("OnLeave", function() g.hover = false; paintCard(e) end)
   g:SetScript("OnClick", function() UI.click(); A.Select(e.id) end)
@@ -788,6 +842,53 @@ local function buildChips(parent, below)
     for _, c in ipairs(chips) do c:SetWidth(c:GetWidth() * k) end
   end
   return chips[1]
+end
+
+-- botón de orden junto al título de la galería: dice el orden de ahora («Por nivel» o «A-Z») y lo
+-- cambia al pulsarlo (db.atlasSort, por defecto por nivel); ordena el índice y la galería
+local function buildSortButton(parent)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetHeight(24)
+  local art = hslice(b, 0.15)
+  local plate
+  if not art.Set(CHIP_ART.normal) then plate = UI.threeSlice(b, 128, 12, 8) end
+  local fs = UI.label(b, 11, UI.INK_SOFT)
+  fs:SetPoint("CENTER", 0, 1)
+  function b.Paint()
+    fs:SetText(T(sortByLevel() and "sort_level" or "sort_name"))
+    b:SetWidth((fs:GetStringWidth() or 40) + 24)
+    if plate then
+      plate.Row(b.hover and 32 or 0)
+    else
+      art.Set((b.down and CHIP_ART.pressed) or (b.hover and CHIP_ART.hover) or CHIP_ART.normal)
+    end
+    fs:SetTextColor(unpack((b.hover and UI.AMBER) or UI.GOLD or UI.INK_SOFT))
+  end
+  b:SetScript("OnEnter", function(self)
+    b.hover = true; b.Paint()
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(T(sortByLevel() and "sort_level" or "sort_name"), UI.AMBER[1], UI.AMBER[2], UI.AMBER[3])
+    GameTooltip:AddLine(T("sort_tip"), 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function()
+    b.hover = false; b.down = false; b.Paint()
+    if GameTooltip then GameTooltip:Hide() end
+  end)
+  b:SetScript("OnMouseDown", function() b.down = true; b.Paint() end)
+  b:SetScript("OnMouseUp", function() b.down = false; b.Paint() end)
+  b:SetScript("OnClick", function(self)
+    UI.click()
+    ns.db.atlasSort = sortByLevel() and "name" or "level"
+    sortEntries()
+    b.Paint()
+    list.SetScroll(0); gallery.SetScroll(0)
+    layoutList()
+    if GameTooltip and GameTooltip:IsOwned(self) then self:GetScript("OnEnter")(self) end
+  end)
+  b.Paint()
+  return b
 end
 
 ---------------------------------------------------------------------------
@@ -1150,6 +1251,7 @@ function A.Build(p)
   page = p
   UI = ns.UI
   collect()
+  sortEntries()
 
   local side = CreateFrame("Frame", nil, page)
   side:SetPoint("TOPLEFT")
@@ -1182,6 +1284,8 @@ function A.Build(p)
   gallery.root:SetAllPoints()
   local gTitle = UI.label(gallery.root, 20, UI.AMBER, ns.FONT_TITLE)
   gTitle:SetText(T("atlas_title"))
+  sortBtn = buildSortButton(gallery.root)
+  sortBtn:SetPoint("LEFT", gTitle, "RIGHT", 14, 0)
   gallery.sub = UI.label(gallery.root, 11, UI.INK_SOFT)
   if gallery.sub.SetWordWrap then gallery.sub:SetWordWrap(false) end
   gallery.root:SetScript("OnSizeChanged", function() layoutList() end)
@@ -1324,6 +1428,7 @@ function A.Drawer() return drawer end
 A._entries = function() return entries end   -- para las pruebas
 A._foot = foot
 A._listToggle = function() return listToggle, listTools end
+A._sortButton = function() return sortBtn end
 function A.ToggleDrawer(mode) if built and drawer then toggleDrawer(mode) end end
 function A.BossList() return bossList end
 function A._scaleBar() return scaleBar end

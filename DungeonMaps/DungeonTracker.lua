@@ -385,11 +385,21 @@ local function row(i)
   return r
 end
 
+-- dificultad que merece verse: heroica, mítica o de desafío según el juego (GetDifficultyInfo); la normal
+-- de mazmorra y el tamaño fijo de cada banda no dicen nada
+local function special(diffID)
+  if not (diffID and diffID > 0 and GetDifficultyInfo) then return false end
+  local _, _, isHeroic, isChallenge, displayHeroic, displayMythic = call(GetDifficultyInfo, diffID)
+  return (isHeroic or isChallenge or displayHeroic or displayMythic) and true or false
+end
+
 local function statsTip(self)
   local r = current()
   if not (GameTooltip and r) then return end
   GameTooltip:SetOwner(self, "ANCHOR_LEFT")
   GameTooltip:SetText(T("bt_run"), 1, 0.82, 0)
+  local lvl = ns.LevelText(r.mid)
+  if lvl then GameTooltip:AddDoubleLine(T("bt_level"), lvl:match("%d.*") or lvl, 0.8, 0.8, 0.8, 1, 1, 1) end
   if r.diffName and r.diffName ~= "" then GameTooltip:AddDoubleLine(T("bt_difficulty"), r.diffName, 0.8, 0.8, 0.8, 1, 1, 1) end
   GameTooltip:AddDoubleLine(T("bt_time"), clockText(DT.Elapsed(r)), 0.8, 0.8, 0.8, 1, 1, 1)
   GameTooltip:AddDoubleLine(T("bt_deaths"), tostring(r.deaths or 0), 0.8, 0.8, 0.8, 1, 1, 1)
@@ -598,6 +608,7 @@ function DT.Update(force)
     local _, _, diffID, diffName = call(GetInstanceInfo)
     r = runFor(mid, tonumber(diffID) or 0, nDone)
     r.diffName = type(diffName) == "string" and diffName or r.diffName
+    r.diffSpecial = special(tonumber(diffID))
     r.allDone = #list > 0 and nDone == #list
     if r.allDone then r.doneAt = r.doneAt or now() else r.doneAt = nil end
     if ns.Bosses.TouchKills then ns.Bosses.TouchKills() end
@@ -618,7 +629,10 @@ function DT.Update(force)
   end
   for i = 3, 4 do frame.corners[i]:SetShown(ns.ForeverArt ~= nil) end
   frame.sub:SetText((map and ns.MapName and ns.MapName(map)) or "")
-  frame.diff:SetText(r and r.diffName or "")
+  -- arriba a la derecha, el rango de nivel; la dificultad solo si es especial (heroica, mítica...): en
+  -- Forever todas las mazmorras son «Normal» y cada banda tiene un solo tamaño
+  local lvl = ns.LevelText(mid)
+  frame.diff:SetText((r and r.diffSpecial and r.diffName) or lvl or (r and r.diffName) or "")
   frame.sub:Show(); frame.diff:Show(); frame.stats:Show(); frame.line:Show()
   frame.clock:SetShown(r ~= nil)
   if r then paintStats(r); paintClock(r) end
