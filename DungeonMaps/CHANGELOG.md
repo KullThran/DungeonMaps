@@ -1,5 +1,15 @@
 # Dungeon Maps Changelog
 
+## 1.5.1 (2026-12-03)
+- Quests are checked against every dungeon and raid: quest givers and turn-ins that were missing now have their place on the map, inside or outside, including NPCs that stand in another dungeon (their page names it and "Show on map" opens that dungeon's map) and the ones that only appear during an event, such as Princess Theradras or the Shade of Eranikus.
+- "Start with an item" now only lists quests that really start from an item, and the quest page says where that item drops.
+- Fixed quest chains that pointed at each other and stayed locked for good, and a previous step you only need to carry in your log no longer shows the next one as "Not yet".
+- The blue wash of WoW Forever's own quests rises from the bottom of the parchment page and follows its torn edge, instead of covering the top.
+- Quest rewards look better: the XP sits in WoW Forever's own purple bar frame, and gold, silver and copper show their coin icons.
+- The quest scroll next to the game's map no longer stays on screen after closing the map, and "Show on map" for a quest outside now uncovers the game's world map when another addon covers it with its own dungeon map.
+- The hidden data channel waits until the game has given you back your own channels (General, Trade...) before joining, so it no longer takes /1.
+- "/dmaps status" also prints your position inside the instance.
+
 ## 1.5.0 (2026-12-02)
 - The atlas is sorted by entry level by default: within dungeons and raids, from Ragefire Chasm and the Hall of Thanes (13) up to the level 60 raids; the ones the game gives no level for go last. A button next to the "Atlas" title switches between "By level" and "A-Z" and remembers your choice.
 - Each dungeon and raid cover shows its level range under its number of quests, for example "(Level 52-60)", or on its own when it has no quests. The lower level is the one WoW Forever tunes the instance for; the upper one comes from the level of its quests.

@@ -2,7 +2,7 @@
 local ADDON, ns = ...
 
 ns.NAME = "Dungeon Maps"
-ns.VERSION = "1.5.0"
+ns.VERSION = "1.5.1"
 
 -- Los datos (Data/*.lua) se cargan antes; si faltan, el addon sigue funcionando sin mapas
 ns.Maps = ns.Maps or {}
