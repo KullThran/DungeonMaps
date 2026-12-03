@@ -258,8 +258,10 @@ end
 QL.FOREVER = FOREVER
 
 -- sombreado azul de Forever: un velo que se difumina (de abajo arriba; con fromTop, de arriba
--- abajo). Va en la página de pergamino de la ficha de una misión de Forever
+-- abajo). En la página de pergamino va su silueta (FOREVER_SHADE_TEX); esto es el repuesto
 local FOREVER_SHADE = { 0.16, 0.46, 1 }
+local FOREVER_SHADE_TEX = "Interface\\AddOns\\DungeonMaps\\Media\\ForeverQuestShade"
+QL.FOREVER_SHADE = FOREVER_SHADE
 function QL.ForeverShade(t, alpha, fromTop)
   local c = FOREVER_SHADE
   t:SetColorTexture(1, 1, 1, 1)
@@ -556,6 +558,10 @@ function QL.GuideTarget(q, mid)
     return { inside = true, pt = p.i, role = spot.role, who = who }
   end
   if w then return { w = w, role = spot.role, who = who, zone = zoneName(w[1]) } end
+  -- en otra mazmorra: su plano en el atlas
+  if p.o and ns.Maps and ns.Maps[p.o[1]] then
+    return { inside = true, other = p.o[1], pt = { p.o[2], p.o[3], p.o[4] }, role = spot.role, who = who }
+  end
   return nil
 end
 
@@ -563,6 +569,11 @@ local guideUid   -- el punto de TomTom que puso "Guiarme" (se cambia por el nuev
 function QL.Guide(q, mid, center)
   local t = QL.GuideTarget(q, mid)
   if not t then ns.Print(T("ql_guide_none")) return false end
+  if t.other then
+    ns.Print(T("ql_guide_inside", t.who, ns.MapName(t.other)))
+    if ns.Atlas and ns.Atlas.ShowOnMap then ns.Atlas.ShowOnMap(t.other, nil, t.pt) end
+    return true
+  end
   if t.inside then
     -- TomTom no sirve dentro de las instancias: la marca va en el plano de la mazmorra
     if mid and ns.CurrentInstance() ~= mid then
@@ -820,12 +831,16 @@ function QL.Blockers(q)
   local out = {}
   if type(q) ~= "table" or not q[6] or #q[6] == 0 or QL.Status(q[1]) then return out end
   if not titleIndex then titleOf(0) end
+  local own = ns.QuestTips and ns.QuestTips[q[1]]
   for _, pid in ipairs(q[6]) do
     local p = titleIndex[pid]
     local tips = ns.QuestTips and ns.QuestTips[pid]
     -- la introductoria de esta (QuestTips .bc) no hace falta: solo te lleva hasta quien la da
     local crumb = tips and tips.bc == q[1]
-    if p and forMe(p) and not crumb and QL.Status(pid) ~= "done" then
+    -- la que basta con llevarla en el registro (QuestTips .prelog): cuenta también cogida
+    local st = QL.Status(pid)
+    local held = own and own.prelog == pid and (st == "log" or st == "ready")
+    if p and forMe(p) and not crumb and not held and st ~= "done" then
       local alt = false
       for _, x in ipairs(tips and tips.excl or EMPTY_LIST) do
         if QL.Status(x) == "done" then alt = true break end
@@ -985,7 +1000,9 @@ local function questTip(q)
     end
     local spot = QL.Spot(q)
     if spot then
-      local where = spot.place.i and T("ql_inside") or (spot.place.w and zoneName(spot.place.w[1])) or nil
+      local where = spot.place.i and T("ql_inside") or (spot.place.w and zoneName(spot.place.w[1]))
+        or (spot.place.o and ns.MapName(spot.place.o[1])) or nil
+      if where == "" then where = nil end
       local line = T(spot.role == "start" and "ql_giver" or "ql_ender", placeName(spot.place) or "?")
       GameTooltip:AddLine(where and (line .. "  ·  " .. where) or line, 0.85, 0.82, 0.75, true)
     end
@@ -1569,7 +1586,8 @@ local function questSections(mid)
         secs[key] = { n = 0, cls = cfile, mine = mine }
       end
     elseif #QL.Blockers(cur) > 0 then key = "locked"
-    elseif tips.src or (cur.start and cur.start.kind == "item") then key = "item"
+    -- (tips.src es el objeto que te dan al cogerla, no uno que la empiece: esas van por quien las da)
+    elseif cur.start and cur.start.kind == "item" then key = "item"
     elseif cur.start and cur.start.i then key = "inside"
     else key = "outside" end
     put(key, u)
@@ -2067,11 +2085,18 @@ function maker.dun(Q)
   b.hl:SetAllPoints()
   art(b.hl, "dungeon", function(t) t:SetTexture("Interface\\Minimap\\Dungeon") end)
   b.hl:SetBlendMode("ADD")
-  b:SetScript("OnEnter", function(self) tipLines(self, T("ql_inside_title"), { T("ql_show_inside") }) end)
+  -- otherMap: el sitio está en otra mazmorra (lugar o de los datos): abre su plano en el atlas
+  b:SetScript("OnEnter", function(self)
+    local other = type(self.otherMap) == "number" and self.otherMap
+    tipLines(self, other and ns.MapName(other) or T("ql_inside_title"), { T("ql_show_inside") })
+  end)
   b:SetScript("OnLeave", hideTip)
   b:SetScript("OnClick", function(self)
     ns.UI.click()
-    if Q.d.onCenter then Q.d.onCenter(self.pt, self.q) end
+    local other = type(self.otherMap) == "number" and self.otherMap
+    if other then
+      if ns.Atlas and ns.Atlas.ShowOnMap and ns.Maps and ns.Maps[other] then ns.Atlas.ShowOnMap(other, nil, self.pt) end
+    elseif Q.d.onCenter then Q.d.onCenter(self.pt, self.q) end
   end)
   return b
 end
@@ -2105,6 +2130,38 @@ function maker.link(Q)
     if d.onChange then d.onChange() end
   end)
   return b
+end
+-- experiencia: rectángulo morado con el relleno de la barra de experiencia de Forever y, de canto,
+-- el contorno morado de sus botones en tres piezas (las esquinas no se estiran)
+local XP_H = 24
+local XP_FILL, XP_EDGE = "ui-hud-experiencebar-fill-experience-c60", "common-button-tertiary-depressed-normal-purple-c60"
+function maker.xp(Q)
+  local f = CreateFrame("Frame", nil, Q.child)
+  f:SetHeight(XP_H)
+  f.fill = f:CreateTexture(nil, "BACKGROUND")
+  f.fill:SetPoint("TOPLEFT", 3, -3)
+  f.fill:SetPoint("BOTTOMRIGHT", -3, 3)
+  -- (la hoja guarda solo la parte izquierda de la barra: tools/make_forever_art.py, CROP)
+  if not ns.SetForeverArt(f.fill, XP_FILL) then f.fill:SetColorTexture(0.42, 0.16, 0.62, 1) end
+  local cap = math.floor(XP_H * 0.3 * 51 / 39 + 0.5)   -- la pieza mide 51x39; cada esquina, un 30 %
+  local parts = { { 0, 0.3, "LEFT" }, { 0.3, 0.7 }, { 0.7, 1, "RIGHT" } }
+  f.edge = {}
+  for i, p in ipairs(parts) do
+    local t = f:CreateTexture(nil, "BORDER")
+    if not ns.SetForeverArtPart(t, XP_EDGE, p[1], 0, p[2], 1) then t:SetColorTexture(0.62, 0.30, 0.86, 0) end
+    t:SetPoint("TOP"); t:SetPoint("BOTTOM")
+    f.edge[i] = t
+  end
+  f.edge[1]:SetPoint("LEFT"); f.edge[1]:SetWidth(cap)
+  f.edge[3]:SetPoint("RIGHT"); f.edge[3]:SetWidth(cap)
+  f.edge[2]:SetPoint("LEFT", f.edge[1], "RIGHT"); f.edge[2]:SetPoint("RIGHT", f.edge[3], "LEFT")
+  f.fs = f:CreateFontString(nil, "ARTWORK")
+  f.fs:SetFont(ns.FONT_TEXT, 12, "")
+  f.fs:SetTextColor(1, 1, 1)
+  f.fs:SetShadowOffset(1, -1)
+  f.fs:SetShadowColor(0, 0, 0, 1)
+  f.fs:SetPoint("CENTER", 0, 0)
+  return f
 end
 -- premio: casilla oscura de Forever con el icono, el canto de su calidad y el nombre
 function maker.item(Q)
@@ -2178,12 +2235,14 @@ end
 local function coins(c)
   local s = Call(GetCoinTextureString, c)
   if type(s) == "string" and s ~= "" then return s end
+  -- sin la función del juego (Forever no la da): las monedas del propio cliente detrás de cada cifra
   local g, si, co = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+  local coin = "|TInterface\\MoneyFrame\\UI-%sIcon:13:13:2:0|t"
   local out = {}
-  if g > 0 then out[#out + 1] = g .. "g" end
-  if si > 0 then out[#out + 1] = si .. "s" end
-  if co > 0 or #out == 0 then out[#out + 1] = co .. "c" end
-  return table.concat(out, " ")
+  if g > 0 then out[#out + 1] = g .. coin:format("Gold") end
+  if si > 0 then out[#out + 1] = si .. coin:format("Silver") end
+  if co > 0 or #out == 0 then out[#out + 1] = co .. coin:format("Copper") end
+  return table.concat(out, "  ")
 end
 
 -- la cadena entera de una misión (también las previas de fuera de la mazmorra), en orden
@@ -2514,22 +2573,32 @@ local function paintDetail(d, q, byID)
   local function place(p, role, x, owner)
     x = x or 0
     if not p then para("?", INK_SOFT, x) return end
-    local who = placeName(p) or "?"
-    if p.kind == "item" and role == "start" and not (p.i or p.w) then
-      para(T("ql_starts_item", who), INK, x)
-      return
+    local name = placeName(p) or "?"
+    local who = name
+    -- empieza con un objeto: lo dice y, si se sabe, debajo dónde cae (fuera o en otra mazmorra)
+    if p.kind == "item" and role == "start" then
+      para(T("ql_starts_item", name), INK, x)
+      if not (p.w or p.o) then return end
+      who = nil
     end
-    if p.i then
+    local function line(where) return who and (who .. (where and ("  ·  " .. where) or "")) or where or "" end
+    if p.i or p.o then
       local b = take(Q, "dun", function() return maker.dun(Q) end)
       b:ClearAllPoints()
       b:SetPoint("TOPLEFT", child, "TOPLEFT", x, -(y - 4))
-      b.pt, b.q = p.i, owner or q
+      if p.i then
+        b.pt, b.q, b.otherMap = p.i, owner or q, nil
+      else
+        -- en otra mazmorra: su icono abre el plano de esa en el atlas, centrado en el sitio
+        b.pt, b.q, b.otherMap = { p.o[2], p.o[3], p.o[4] }, owner or q, p.o[1]
+      end
       Q.places[#Q.places + 1] = { kind = "inside", btn = b, place = p, role = role }
-      local _, h = text(who .. "  ·  " .. T("ql_inside"), 12, INK, nil, x + DUN_W + 6)
+      local where = p.i and T("ql_inside") or ns.MapName(p.o[1])
+      local _, h = text(line(where ~= "" and where or nil), 12, INK, nil, x + DUN_W + 6)
       y = y + math.max(h, DUN_W - 4) + 6
     elseif p.w then
       local zone = zoneName(p.w[1])
-      para(who .. (zone and ("  ·  " .. zone) or ""), INK, x)
+      para(line(zone), INK, x)
       -- la Feria de la Luna Negra: si está ahora allí o cuándo y dónde llega
       local fairNote, fairNow
       if p.dmf and ns.Darkmoon then fairNote, fairNow = ns.Darkmoon.Note(zoneName) end
@@ -2548,7 +2617,7 @@ local function paintDetail(d, q, byID)
         b:SetLabel(T("ql_show_map"))
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", child, "TOPLEFT", x, -y)
-        b.q, b.place, b.role, b.who, b.zone = owner or q, p, role, who, zone
+        b.q, b.place, b.role, b.who, b.zone = owner or q, p, role, name, zone
         Q.places[#Q.places + 1] = { kind = "world", btn = b, place = p, role = role }
         y = y + 30
       end
@@ -2570,7 +2639,7 @@ local function paintDetail(d, q, byID)
   local gb = Q.guide
   local dest
   if gt then
-    dest = gt.inside and (gt.who .. "  ·  " .. T("ql_inside")) or (gt.who .. (gt.zone and ("  ·  " .. gt.zone) or ""))
+    dest = gt.inside and (gt.who .. "  ·  " .. (gt.other and ns.MapName(gt.other) or T("ql_inside"))) or (gt.who .. (gt.zone and ("  ·  " .. gt.zone) or ""))
     gb.q, gb.target, gb.dest = q, gt, dest
     gb:SetLabel(T("ql_guide"))
     gb:ClearAllPoints()
@@ -2649,7 +2718,7 @@ local function paintDetail(d, q, byID)
       local b = take(Q, "dun", function() return maker.dun(Q) end)
       b:ClearAllPoints()
       b:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -(y - 4))
-      b.pt, b.q = q.obj[1], q
+      b.pt, b.q, b.otherMap = q.obj[1], q, nil
       Q.places[#Q.places + 1] = { kind = "inside", btn = b, obj = true }
       local _, hh = text(T("ql_obj_marked", #q.obj), 12, INK, nil, DUN_W + 6)
       y = y + math.max(hh, DUN_W - 4) + 6
@@ -2711,10 +2780,25 @@ local function paintDetail(d, q, byID)
   if #rw.fixed > 0 or rw.money or rw.xp then
     heading(T(#rw.choice > 0 and "ql_also_receive" or "ql_you_receive"))
     grid(rw.fixed)
-    local extra = {}
-    if rw.money then extra[#extra + 1] = coins(rw.money) end
-    if rw.xp then extra[#extra + 1] = T("ql_xp", rw.xp) end
-    if #extra > 0 then para(table.concat(extra, "    "), INK) end
+    -- el dinero y, a su lado, la experiencia en su rectángulo morado (debajo si no cabe)
+    local x, h = 0, 0
+    if rw.money then
+      local fs, th = text(coins(rw.money), 12, INK)
+      x, h = math.ceil(num(fs:GetStringWidth(), 60)) + 14, th
+    end
+    if rw.xp then
+      local b = take(Q, "xp", function() return maker.xp(Q) end)
+      b.fs:SetText(T("ql_xp", rw.xp))
+      local bw = math.ceil(num(b.fs:GetStringWidth(), 100)) + 28
+      if x > 0 and x + bw > W then
+        y, x, h = y + h + 8, 0, 0
+      end
+      b:SetWidth(math.min(bw, W))
+      b:ClearAllPoints()
+      b:SetPoint("TOPLEFT", child, "TOPLEFT", x, -(y - math.floor((XP_H - 14) / 2)))
+      h = math.max(h, XP_H - math.floor((XP_H - 14) / 2))
+    end
+    if rw.money or rw.xp then y = y + h + 6 end
   end
   if hidden > 0 then
     if #rw.choice == 0 and #rw.fixed == 0 and not (rw.money or rw.xp) then heading(T("ql_rewards_head")) end
@@ -2920,13 +3004,22 @@ function QL.AttachDrawer(parent, scroll, level, side)
   Q.paper:SetPoint("BOTTOMRIGHT")
   local pbg = Q.paper:CreateTexture(nil, "BACKGROUND")
   pbg:SetAllPoints()
-  art(pbg, "questbg-parchment", function(t) t:SetTexture("Interface\\AddOns\\DungeonMaps\\Media\\QuestParchment") end)
-  -- resaltado de Forever en la página: velo azul que baja desde arriba y el logo, grande y tenue,
-  -- abajo a la derecha (el del cliente, atlas logo-wow-forever)
+  -- (con el pergamino de repuesto la silueta del velo no casa: entonces va un degradado simple)
+  pbg.foreverArt = art(pbg, "questbg-parchment", function(t) t:SetTexture("Interface\\AddOns\\DungeonMaps\\Media\\QuestParchment") end)
+  -- resaltado de Forever en la página: velo azul que sube desde abajo y el logo, grande y tenue,
+  -- abajo a la derecha (el del cliente, atlas logo-wow-forever). El velo es la silueta del propio
+  -- pergamino (Media/ForeverQuestShade.tga, tools/make_quest_shade.py): tiñe solo el papel, sigue
+  -- su filo rasgado y se estira con la página igual que él
   Q.paperFv = Q.paper:CreateTexture(nil, "BACKGROUND", nil, 1)
-  Q.paperFv:SetPoint("TOPLEFT", 8, -8); Q.paperFv:SetPoint("TOPRIGHT", -8, -8)
-  Q.paperFv:SetHeight(170)
-  QL.ForeverShade(Q.paperFv, 0.34, true)
+  Q.paperFv:SetAllPoints(pbg)
+  if pbg.foreverArt ~= false then
+    Q.paperFv:SetTexture(FOREVER_SHADE_TEX)
+    Q.paperFv:SetVertexColor(QL.FOREVER_SHADE[1], QL.FOREVER_SHADE[2], QL.FOREVER_SHADE[3])
+    Q.paperFv:SetAlpha(0.42)
+  else
+    Q.paperFv:SetPoint("TOPLEFT", pbg, "BOTTOMLEFT", 8, 190)
+    QL.ForeverShade(Q.paperFv, 0.34)
+  end
   Q.paperFv:Hide()
   Q.paperLogo = Q.paper:CreateTexture(nil, "BACKGROUND", nil, 2)
   Q.paperLogo:SetSize(150, 150)

@@ -34,6 +34,7 @@ local INK_FOREVER = { 0.45, 0.72, 1 }      -- el toque azul de las misiones de F
 local HILITE = { 0.95, 0.70, 0.25 }
 
 local panel, arrowBtn, tab, title, more, closeBtn, body
+local host   -- el plano del mapa M: el pergamino solo sale con él a la vista
 local CLOSE_SIZE = 24
 local rows, heads = {}, {}
 local HEAD_H, STEP_INDENT = 22, 12
@@ -362,6 +363,7 @@ local function build(parent)
   -- hijo de UIParent para poder salir del mapa (la capa del mapa recorta lo que se sale)
   panel = CreateFrame("Frame", "DungeonMapsQuestScroll", UIParent)
   panel:SetSize(OPEN_W, 120)
+  host = parent
   if parent.HookScript then parent:HookScript("OnHide", function() panel:Hide() end) end
   panel:EnableMouse(true)
   panel.bg = panel:CreateTexture(nil, "BACKGROUND")
@@ -476,7 +478,9 @@ function QT.Update(mid, force)
   dirty = false
   local sections, shown, nDone = {}, 0, 0
   if enabled() and mid then sections, shown, nDone = ns.QuestLoot.Sections(mid) end
-  if shown == 0 or not place() then panel:Hide() return end
+  -- sin el plano no: un clic en una misión de fuera aparta el plano (mapa del juego) y lo volvía a
+  -- sacar; al cerrar el mapa se quedaba en pantalla porque el plano ya estaba oculto
+  if shown == 0 or not (host and host:IsShown()) or not place() then panel:Hide() return end
   -- alto contraste: el papel más oscuro bajo la letra clara
   local k = db().highContrast and 0.6 or 1
   panel.bg:SetVertexColor(k, k, k)
@@ -631,6 +635,24 @@ function QP.Place()
   pin:SetPoint("CENTER", c, "TOPLEFT", target.x * c:GetWidth() * s, -target.y * c:GetHeight() * s)
 end
 
+-- ForeverDungeonJournal, dentro de una mazmorra, tapa el mapa del juego con su propio plano sea
+-- cual sea la zona pedida: se le pide el mapa del mundo con su botón, como haría el jugador (y con
+-- ese mismo botón, o al cambiar de zona, vuelve su plano). Sin su botón, se aparta sin más.
+local function uncoverWorldMap()
+  local fdj = _G.ForeverDungeonJournal_NS
+  local attached = type(fdj) == "table" and fdj.IsWorldMapOverlayAttached
+  local function covered()
+    local ok, on = pcall(attached)
+    return ok and on
+  end
+  if type(attached) ~= "function" or not covered() then return end
+  local b = _G.ForeverDungeonJournalWorldMapToggle
+  local click = type(b) == "table" and b.GetScript and b:GetScript("OnClick")
+  if click then pcall(click, b) end
+  if covered() and type(fdj.DetachWorldMapOverlay) == "function" then pcall(fdj.DetachWorldMapOverlay) end
+end
+QP._uncoverWorldMap = uncoverWorldMap
+
 -- abre el mapa del juego en la zona de un sitio de la misión (place/role; si no se dan, el que
 -- importa ahora: quien la da sin cogerla, quien la recoge si la llevas), la marca y pone el punto de
 -- ruta del juego; false si el sitio no está fuera (entonces la marca el plano de la mazmorra)
@@ -654,6 +676,11 @@ function QP.Show(q, place, role, noWaypoint)
     end
   end
   if ns.WorldMapLayer and ns.WorldMapLayer.ShowWorld then ns.WorldMapLayer.ShowWorld(true) end
+  uncoverWorldMap()
+  -- por si el mapa terminó de abrirse después y lo tapó entonces
+  if C_Timer and C_Timer.After then
+    C_Timer.After(0.1, function() if target and WorldMapFrame:IsShown() then uncoverWorldMap() end end)
+  end
   if WorldMapFrame.SetMapID then pcall(WorldMapFrame.SetMapID, WorldMapFrame, w[1]) end
   pin:Show()
   QP.Place()

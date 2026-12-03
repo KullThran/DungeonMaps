@@ -197,6 +197,11 @@ SlashCmdList.DUNGEONMAPS = function(msg)
     ns.Print(T("instance", tostring(id), map and ns.MapName(map) or T("no_map_data")))
     ns.Print(T("locator_state", ns.Locator.IsRunning() and T("running") or T("not_running"), ns.Locator.Status()))
     ns.Print("%s", ns.Locator.Debug())
+    -- dónde estás en la instancia (x, y, z del mapa), para colocar a mano un NPC o un objeto
+    local px, py, pz, _, _, fixed = ns.Locator.Get()
+    if fixed and px and py then
+      ns.Print("pos: %.1f, %.1f, %.1f", px, py, pz or 0)
+    end
     local d = Call(C_Navigation and C_Navigation.GetDistance)
     ns.Print(T("nav_distance", tostring(d)))
     ns.Print("GetPlayerFacing: %s", tostring(Call(GetPlayerFacing)))

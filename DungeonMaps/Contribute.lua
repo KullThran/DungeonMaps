@@ -101,8 +101,65 @@ local function noChannel()
   end
 end
 
+-- El canal va detrás de los del jugador. Abrirlo nada más entrar, antes de que el juego le
+-- devuelva General, Comercio, Defensa local..., le quitaba el /1 (aviso de un jugador, 1.5.0).
+-- Por eso se espera a que su lista de canales lleve CALM s sin cambiar antes de abrirlo
+-- (unos segundos; MAX_WAIT como mucho). No se reordenan sus canales: cambiarles el número en
+-- plena sesión dejó a un jugador sin ver sus propios mensajes del grupo.
+local CALM, MAX_WAIT = 3, 30
+local seated, seatWaiting = false, false
+local seatSig, seatSince, initAt
+local afterSeat = {}          -- lo que espera a que se pueda abrir el canal
+
+local function clock() return GetTime and GetTime() or 0 end
+
+-- canales del jugador, sin el nuestro: { { número, nombre }, ... }
+local function otherChannels()
+  local out = {}
+  local ok, t = pcall(function() return { GetChannelList() } end)
+  if not ok or type(t) ~= "table" then return out end
+  -- GetChannelList da número, nombre y, según el cliente, si está desactivado
+  for i = 1, #t - 1 do
+    local id, name = ns.Plain(t[i]), ns.Plain(t[i + 1])
+    if type(id) == "number" and type(name) == "string" and name:lower() ~= CHANNEL:lower() then
+      out[#out + 1] = { id, name }
+    end
+  end
+  return out
+end
+
+local function seatPoll()
+  if seated then return end
+  local list = otherChannels()
+  local parts = {}
+  for i, c in ipairs(list) do parts[i] = c[1] .. "=" .. c[2] end
+  local sig, t = table.concat(parts, ";"), clock()
+  initAt = initAt or t
+  if sig ~= seatSig then seatSig, seatSince = sig, t end
+  if (#list > 0 and t - seatSince >= CALM) or t - initAt >= MAX_WAIT then
+    seated, seatWaiting = true, false
+    local fns = afterSeat
+    afterSeat = {}
+    for _, fn in ipairs(fns) do fn() end
+    return
+  end
+  C_Timer.After(0.5, seatPoll)
+end
+
+local function whenSeated(fn)
+  if seated then return fn() end
+  for _, f in ipairs(afterSeat) do if f == fn then return end end
+  afterSeat[#afterSeat + 1] = fn
+  if not seatWaiting then
+    seatWaiting = true
+    seatPoll()
+  end
+end
+
 local function join()
   if chanIndex() then C.noChannel = false return end
+  if not seated then return whenSeated(join) end
+  if not allowed() then return end
   if not JoinTemporaryChannel then return noChannel() end
   local ok, _, name = pcall(JoinTemporaryChannel, CHANNEL)
   if not ok or not name then return noChannel() end
@@ -410,10 +467,18 @@ function C.OnPortrait(id, enc, display)
   flush()
 end
 
--- al entrar: anuncia el resumen y envía lo que tengo, de uno en uno
+-- al entrar: anuncia el resumen y envía lo que tengo, de uno en uno (una vez abierto el canal,
+-- que espera a los del jugador)
+local announce
+
 function C.OnLogin()
   if sessionDone or not allowed() then return end
   sessionDone = true
+  whenSeated(announce)
+end
+
+announce = function()
+  if not allowed() then return end
   join()
   local dest = mainTarget()
   if not dest then return end
@@ -527,5 +592,6 @@ function C.Init()
       if chanIndex() then C.noChannel = false end
     end
   end)
+  initAt = clock()
   C.Prune()
 end
