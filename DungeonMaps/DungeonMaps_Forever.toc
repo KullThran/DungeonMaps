@@ -32,6 +32,8 @@ Data\NpcNames.lua
 Data\QuestTips.lua
 Data\Holidays.lua
 Data\Phases.lua
+Data\Entrances.lua
+Data\WorldBounds.lua
 Data\TierSets.lua
 Data\ForeverArt.lua
 Locales.lua
@@ -47,6 +49,7 @@ Seasons.lua
 Darkmoon.lua
 QuestLoot.lua
 QuestMarkers.lua
+Route.lua
 QuestFloat.lua
 QuestTracker.lua
 DungeonTracker.lua
