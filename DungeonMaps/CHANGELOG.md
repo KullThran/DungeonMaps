@@ -1,5 +1,10 @@
 # Dungeon Maps Changelog
 
+## Unreleased
+- Holiday quests (Lunar Festival, Midsummer...) and WoW Forever phase quests that you cannot take today go to a new "Out of season" section at the end of the quest panel, folded, dimmed and left out of the totals, with the date they come back; during the holiday they stay in their usual section and say when it ends. The dates come from the game's calendar and, when it has not loaded, from the game's own holiday list. A phase quest counts as open as soon as someone with Dungeon Maps sees it offered.
+- New "Profession" section for quests that need a profession: it shows your skill against the one the quest needs (green when you have it, amber when you are below, red when you do not have the profession), and the ones you cannot do yet are dimmed and left out of the totals.
+- Fixed: the quest marker on the world map is drawn above the game's gold waypoint ring instead of under it.
+
 ## 1.5.1 (2026-12-03)
 - Quests are checked against every dungeon and raid: quest givers and turn-ins that were missing now have their place on the map, inside or outside, including NPCs that stand in another dungeon (their page names it and "Show on map" opens that dungeon's map) and the ones that only appear during an event, such as Princess Theradras or the Shade of Eranikus.
 - "Start with an item" now only lists quests that really start from an item, and the quest page says where that item drops.
