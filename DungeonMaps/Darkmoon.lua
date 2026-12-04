@@ -33,101 +33,21 @@ local SCHEDULE = {
   { 2027, 9, 6, ELWYNN }, { 2027, 10, 4, MULGORE }, { 2027, 11, 8, ELWYNN }, { 2027, 12, 6, MULGORE },
 }
 
--- días desde el 1 de enero de 1970 (sin husos: todo va en hora del reino)
-local function dayNum(y, m, d)
-  if m <= 2 then y = y - 1 end
-  local era = math.floor(y / 400)
-  local yoe = y - era * 400
-  local mp = (m + 9) % 12
-  local doy = math.floor((153 * mp + 2) / 5) + d - 1
-  local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
-  return era * 146097 + doe - 719468
-end
-local function stamp(y, m, d, h, mi)
-  return (dayNum(y, m, d) * 24 + (h or 0)) * 60 + (mi or 0)
-end
--- y al revés, para escribir la fecha
-local function civil(minutes)
-  local z = math.floor(minutes / 1440) + 719468
-  local era = math.floor(z / 146097)
-  local doe = z - era * 146097
-  local yoe = math.floor((doe - math.floor(doe / 1460) + math.floor(doe / 36524) - math.floor(doe / 146096)) / 365)
-  local doy = doe - (365 * yoe + math.floor(yoe / 4) - math.floor(yoe / 100))
-  local mp = math.floor((5 * doy + 2) / 153)
-  local d = doy - math.floor((153 * mp + 2) / 5) + 1
-  local m = mp < 10 and mp + 3 or mp - 9
-  return yoe + era * 400 + (m <= 2 and 1 or 0), m, d
-end
+-- fechas y calendario del juego: los de Seasons.lua (todo en minutos, en hora del reino)
+local S = ns.Seasons
+local stamp, civil = S.Stamp, S.Civil
 DM._stamp, DM._civil = stamp, civil
 
--- ahora, en hora del reino
+-- ahora, en hora del reino (DM._now para las pruebas)
 local function now()
   if DM._now then return DM._now end
-  local t = C_DateAndTime and C_DateAndTime.GetCurrentCalendarTime
-    and select(2, pcall(C_DateAndTime.GetCurrentCalendarTime))
-  if type(t) == "table" and t.year and t.month and t.monthDay then
-    return stamp(t.year, t.month, t.monthDay, t.hour, t.minute)
-  end
-  if type(date) == "function" then
-    local d = date("*t")
-    if type(d) == "table" then return stamp(d.year, d.month, d.day, d.hour, d.min) end
-  end
-  return nil
+  return S.Now()
 end
 
----------------------------------------------------------------------------
--- Calendario del juego
----------------------------------------------------------------------------
-local opened = false
-local function openCalendar()
-  if opened or not (C_Calendar and C_Calendar.OpenCalendar) then return end
-  opened = true
-  pcall(C_Calendar.OpenCalendar)
-end
-
--- dentro de las instancias el calendario devuelve valores secretos: compararlos o sumarlos da error,
--- así que solo se usa lo legible (ns.Plain) y lo demás cuenta como «sin dato»
-local function P(v) return ns.Plain(v) end
-
-local function timeOf(t, endOfDay)
-  if type(t) ~= "table" then return nil end
-  local y, m, d = P(t.year), P(t.month), P(t.monthDay)
-  if not (y and m and d) then return nil end
-  return stamp(y, m, d, P(t.hour) or (endOfDay and 24 or 0), P(t.minute))
-end
-
+local openCalendar = S.OpenCalendar
+local FAIRES = { [ELWYNN] = true, [MULGORE] = true }
 -- las Ferias que trae el calendario (este mes, el anterior y los dos siguientes), o nil
-local function fromCalendar()
-  local C = C_Calendar
-  if not (C and C.GetNumDayEvents and C.GetDayEvent and C.GetMonthInfo) then return nil end
-  local found = {}
-  for offset = -1, 2 do
-    local okInfo, info = pcall(C.GetMonthInfo, offset)
-    local year, month, numDays
-    if okInfo and type(info) == "table" then year, month, numDays = P(info.year), P(info.month), P(info.numDays) end
-    if year and month and tonumber(numDays) then
-      for day = 1, tonumber(numDays) do
-        local okN, n = pcall(C.GetNumDayEvents, offset, day)
-        for i = 1, (okN and tonumber(P(n)) or 0) do
-          local okE, e = pcall(C.GetDayEvent, offset, day, i)
-          local id = okE and type(e) == "table" and P(e.eventID)
-          if id == ELWYNN or id == MULGORE then
-            local s = timeOf(e.startTime) or stamp(year, month, day, 0)
-            local f = timeOf(e.endTime, true) or stamp(year, month, day, 24)
-            local last = found[#found]
-            if last and last.id == id and s <= last.stop + 1440 then
-              if f > last.stop then last.stop = f end
-              if s < last.start then last.start = s end
-            else
-              found[#found + 1] = { id = id, start = s, stop = f }
-            end
-          end
-        end
-      end
-    end
-  end
-  return #found > 0 and found or nil
-end
+local function fromCalendar() return S.CalendarRanges(FAIRES) end
 
 local function fromSchedule()
   local list = {}

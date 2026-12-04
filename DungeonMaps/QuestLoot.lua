@@ -376,12 +376,14 @@ end
 -- de la que es la introductoria (QuestTips .bc), esta ya está hecha o pasada aunque el juego no la
 -- marque (una introductoria que te saltaste ya no se puede coger). Así una cadena no sale a medias
 -- con el paso 1 "por coger" y el 2 en tu registro.
+-- (se monta aparte y se pone al final: QL.Quests puede repintar a mitad, la Feria al cambiar de sitio,
+-- y ese repintado deja nextOf a nil)
 local function buildNextOf()
-  nextOf = {}
+  local built = {}
   local function add(a, b)
     if not (a and b) or a == b then return end
-    local t = nextOf[a]
-    if not t then t = {}; nextOf[a] = t end
+    local t = built[a]
+    if not t then t = {}; built[a] = t end
     t[#t + 1] = b
   end
   for mid in pairs(ns.QuestData or {}) do
@@ -393,6 +395,7 @@ local function buildNextOf()
   for id, t in pairs(ns.QuestTips or {}) do
     if type(t) == "table" and t.bc then add(id, t.bc) end
   end
+  nextOf = built
 end
 local rawStatus
 local function impliedDone(id, depth)

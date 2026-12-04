@@ -31,6 +31,7 @@ Data\Levels.lua
 Data\NpcNames.lua
 Data\QuestTips.lua
 Data\Holidays.lua
+Data\Phases.lua
 Data\TierSets.lua
 Data\ForeverArt.lua
 Locales.lua
@@ -42,6 +43,7 @@ Bosses.lua
 Contribute.lua
 BossList.lua
 QuestLearn.lua
+Seasons.lua
 Darkmoon.lua
 QuestLoot.lua
 QuestMarkers.lua
