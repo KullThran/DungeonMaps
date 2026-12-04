@@ -887,6 +887,49 @@ local function skillName(line)
   return (type(name) == "string" and name ~= "") and name or SKILL_EN[line] or ("#" .. line)
 end
 
+-- tus profesiones: nombre de la línea (en el idioma del cliente) -> nivel; false si el cliente no deja
+-- leerlas. Se rehace con SKILL_LINES_CHANGED.
+local mySkills
+local function skillsKnown()
+  if mySkills ~= nil then return mySkills end
+  if type(GetNumSkillLines) ~= "function" or type(GetSkillLineInfo) ~= "function" then
+    mySkills = false
+    return mySkills
+  end
+  mySkills = {}
+  local ok, n = pcall(GetNumSkillLines)
+  for i = 1, (ok and tonumber(n) or 0) do
+    local okI, name, header, _, rank = pcall(GetSkillLineInfo, i)
+    if okI and type(name) == "string" and not header then mySkills[name] = tonumber(rank) or 0 end
+  end
+  return mySkills
+end
+function QL.ForgetSkills() mySkills = nil end
+
+-- la profesión que pide la misión: nil si no pide ninguna; si la pide, { line, need, have, state }
+-- con state "ok" (la tienes a ese nivel), "low" (por debajo), "none" (no la tienes) o "unknown"
+function QL.SkillState(q)
+  if type(q) ~= "table" then return nil end
+  local t = ns.QuestTips and ns.QuestTips[q[1]]
+  local sk = type(t) == "table" and t.skill
+  if type(sk) ~= "table" or not sk[1] then return nil end
+  local line, need = sk[1], sk[2] or 0
+  local known = skillsKnown()
+  if not known then return { line = line, need = need, have = 0, state = "unknown" } end
+  local have = known[skillName(line)] or (SKILL_EN[line] and known[SKILL_EN[line]])
+  if not have then return { line = line, need = need, have = 0, state = "none" } end
+  return { line = line, need = need, have = have, state = have >= need and "ok" or "low" }
+end
+
+-- icono de la profesión (el de su hechizo)
+function QL.SkillIcon(line)
+  local sp = SKILL_SPELL[line]
+  if not sp then return nil end
+  local tex = type(GetSpellTexture) == "function" and Call(GetSpellTexture, sp)
+  if not tex and C_Spell and type(C_Spell.GetSpellTexture) == "function" then tex = Call(C_Spell.GetSpellTexture, sp) end
+  return (type(tex) == "number" or type(tex) == "string") and tex or nil
+end
+
 local function duration(secs)
   local s = Call(SecondsToTime, secs)
   if type(s) == "string" and s ~= "" then return s end
@@ -3180,10 +3223,11 @@ QL.ChainsOf = chainsOf
 local refreshSoon = false   -- repintado pendiente (GET_ITEM_INFO_RECEIVED y QUEST_DATA_LOAD_RESULT)
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "QUEST_LOG_UPDATE", "QUEST_TURNED_IN", "QUEST_ACCEPTED",
-  "GET_ITEM_INFO_RECEIVED", "QUEST_DATA_LOAD_RESULT", "PLAYER_LEVEL_UP" }) do
+  "GET_ITEM_INFO_RECEIVED", "QUEST_DATA_LOAD_RESULT", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED" }) do
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event, a, b)
+  if event == "SKILL_LINES_CHANGED" then QL.ForgetSkills(); QL.Refresh() return end
   -- la misión elegida deja de marcarse al cogerla (desde ahí la marca el registro) o al entregarla
   if (event == "QUEST_ACCEPTED" or event == "QUEST_TURNED_IN") and (a or b) then
     for mid, qid in pairs(QL.focus) do
