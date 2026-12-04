@@ -574,12 +574,43 @@ local function shownMap()
   return ok and id or nil
 end
 
+-- nivel por encima de todas las marcas del mapa del juego. El mapa pone las suyas en niveles fijos,
+-- no según el lienzo (en Forever el lienzo va a 3 y su punto de ruta a 3005): se le pide a su gestor
+-- de capas la más alta (la del tipo superior, con un índice enorme da su último nivel) y, además, se
+-- mira lo que cuelga ya del lienzo
+local function aboveMapPins(c)
+  local top = (c:GetFrameLevel() or 0) + 3000
+  local f = WorldMapFrame
+  local get = f and f.GetPinFrameLevelsManager
+  local okM, mgr = false, nil
+  if type(get) == "function" then okM, mgr = pcall(get, f) end
+  if okM and type(mgr) == "table" and type(mgr.GetValidFrameLevel) == "function" then
+    local ok, lvl = pcall(mgr.GetValidFrameLevel, mgr, "PIN_FRAME_LEVEL_TOPMOST", 100000)
+    if ok and type(lvl) == "number" then top = math.max(top, lvl + 1) end
+  end
+  if type(c.GetChildren) == "function" then
+    local kids = { c:GetChildren() }
+    for _, k in ipairs(kids) do
+      if k ~= pin and type(k) == "table" and type(k.GetFrameLevel) == "function" then
+        local lvl = k:GetFrameLevel()
+        if type(lvl) == "number" then top = math.max(top, lvl + 1) end
+      end
+    end
+  end
+  return math.min(9900, top)
+end
+
+local function raise()
+  local c = canvas()
+  if pin and c then pin:SetFrameLevel(aboveMapPins(c)) end
+end
+
 local function build()
   local c = canvas()
   if not c then return nil end
   pin = CreateFrame("Frame", "DungeonMapsQuestPin", c)
   pin:SetSize(SIZE, SIZE)
-  pin:SetFrameLevel(math.min(9000, (c:GetFrameLevel() or 0) + 3000))
+  pin:SetFrameLevel(aboveMapPins(c))
   pin:EnableMouse(true)
   -- aro que late debajo del hexágono
   pin.ring = pin:CreateTexture(nil, "BACKGROUND")
@@ -678,13 +709,15 @@ function QP.Show(q, place, role, noWaypoint)
   if ns.WorldMapLayer and ns.WorldMapLayer.ShowWorld then ns.WorldMapLayer.ShowWorld(true) end
   uncoverWorldMap()
   -- por si el mapa terminó de abrirse después y lo tapó entonces
+  -- (y el punto de ruta del juego, que el mapa pinta después: la marca vuelve a subir por encima)
   if C_Timer and C_Timer.After then
-    C_Timer.After(0.1, function() if target and WorldMapFrame:IsShown() then uncoverWorldMap() end end)
+    C_Timer.After(0.1, function() if target and WorldMapFrame:IsShown() then uncoverWorldMap(); raise() end end)
   end
   if WorldMapFrame.SetMapID then pcall(WorldMapFrame.SetMapID, WorldMapFrame, w[1]) end
   pin:Show()
   QP.Place()
   if not noWaypoint then QL.Waypoint(w, target.who) end
+  raise()
   if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.MAP_PING or 3175) end
   return true
 end
