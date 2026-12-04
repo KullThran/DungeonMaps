@@ -430,15 +430,18 @@ end
 local hereID
 
 
+local paintBadge   -- (más abajo, junto al libro de misiones)
+
 local function paintCard(e)
   local c = e.card
   if not c then return end
   local nQuests = ns.QuestLoot.Count(e.id)
   local hasQuests = nQuests > 0
-  if c.quests then c.quests:SetShown(hasQuests) end
+  if c.quests then c.quests:SetShown(hasQuests); paintBadge(c.quests, e.id) end
   if e.gcard and e.gcard.quests then
     local g = e.gcard
     g.quests:SetShown(hasQuests)
+    paintBadge(g.quests, e.id)
     if g.qnum then g.qnum:SetText(hasQuests and (nQuests == 1 and T("gal_quest") or T("gal_quests", nQuests)) or "") end
     -- el nivel: debajo del número de misiones, «(Nivel 52-60)», o solo en la esquina si no tiene misiones
     local lvl = levelText(e)
@@ -497,6 +500,8 @@ local function questsButton(parent, e, size)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText(T("ql_menu_title", e.name), UI.AMBER[1], UI.AMBER[2], UI.AMBER[3])
     GameTooltip:AddLine(T("ql_menu_tip", ns.QuestLoot.Count(e.id)), 1, 1, 1, true)
+    local n = ns.Route and ns.Route.Missing(e.id)
+    if n and n > 0 then GameTooltip:AddLine(T("rt_missing", n), 1, 0.78, 0.25, true) end
     GameTooltip:Show()
   end)
   b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -505,7 +510,26 @@ local function questsButton(parent, e, size)
     ns.QuestLoot.QuestMenu(self, e.id, function(qid) A.OpenQuest(e.id, qid) end)
   end)
   b:SetShown(ns.QuestLoot.Count(e.id) > 0)
+  -- en la esquina: cuántas faltan por coger fuera (Route.lua), o un tick si ya las tienes
+  b.badge = b:CreateFontString(nil, "OVERLAY")
+  b.badge:SetFont(ns.FONT_TEXT, math.max(9, math.floor(size * 0.45)), "OUTLINE")
+  b.badge:SetPoint("BOTTOMRIGHT", 3, -2)
+  b.badge:SetTextColor(1, 0.78, 0.25)
+  b.tick = b:CreateTexture(nil, "OVERLAY")
+  b.tick:SetSize(math.floor(size * 0.55), math.floor(size * 0.55))
+  b.tick:SetPoint("BOTTOMRIGHT", 3, -2)
+  b.tick:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+  b.tick:Hide()
   return b
+end
+
+-- el número (o el tick) de la esquina del libro
+function paintBadge(b, id)
+  if not (b and b.badge) then return end
+  local n = ns.Route and ns.Route.Missing(id)
+  b.badge:SetText((n and n > 0) and tostring(n) or "")
+  b.badge:SetShown(n ~= nil and n > 0)
+  b.tick:SetShown(n == 0)
 end
 
 -- fila del índice: solo el nombre (las imágenes están en la galería), en el botón de lista de
@@ -1634,6 +1658,8 @@ function A.Set3D(on)
 end
 function A.Is3D() return is3D() end
 function A.Maqueta() return maq end
+
+function A.Selected() return selected end   -- la mazmorra elegida (para /dmaps ruta)
 
 function A.IsShown()
   return built and ns.Options.CurrentTab() == "atlas" or false

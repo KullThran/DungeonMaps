@@ -2541,8 +2541,19 @@ local function buildMenu()
     if ns.QuestFloat and f.mid then ns.QuestFloat.Toggle(f.mid) end
     self:SetLabel(T(ns.QuestFloat and ns.QuestFloat.Tracking(f.mid) and "qf_untrack" or "qf_track"))
   end)
+  -- "Ruta": la ventana Seguir en modo Ruta (Route.lua)
+  f.route = redButton(f, 20)
+  f.route:SetPoint("RIGHT", f.track, "LEFT", -4, 0)
+  f.route:SetLabel(T("rt_button"))
+  f.route:SetScript("OnEnter", function(self) tipLines(self, T("rt_button"), { T("rt_tip") }) end)
+  f.route:SetScript("OnLeave", hideTip)
+  f.route:SetScript("OnClick", function()
+    ns.UI.click()
+    if ns.QuestFloat and f.mid then ns.QuestFloat.ShowRoute(f.mid) end
+    f:Hide()
+  end)
   f.title:SetPoint("TOPLEFT", DROP_PAD + 2, -DROP_PAD)
-  f.title:SetPoint("RIGHT", f.track, "LEFT", -6, 0)
+  f.title:SetPoint("RIGHT", f.route, "LEFT", -6, 0)
   f.title:SetJustifyH("LEFT")
   f.title:SetWordWrap(false)
   f.more = UI.label(f, 10, UI.INK_SOFT)
@@ -2652,6 +2663,7 @@ function QL.QuestMenu(anchor, mid, onPick)
   if menu:IsShown() and menu.anchor == anchor then menu:Hide() return menu end
   menu.anchor, menu.onPick, menu.offset, menu.mid = anchor, onPick, 0, mid
   menu.track:SetLabel(T(ns.QuestFloat and ns.QuestFloat.Tracking(mid) and "qf_untrack" or "qf_track"))
+  menu.route:SetShown(ns.Route ~= nil and ns.QuestFloat ~= nil and (ns.Route.Missing(mid) or 0) > 0)
   menu.list = QL.MenuQuests(mid)
   local map = ns.Maps and ns.Maps[mid]
   menu.title:SetText(T("ql_menu_title", map and ns.MapName(map) or ("#" .. mid)) .. "  |cff9a8f80(" .. #menu.list .. ")|r")
@@ -3037,6 +3049,7 @@ local function paintQuests(d)
   d.title:SetText(shown > 0 and (T("ql_quests") .. "  |  " .. done .. "/" .. shown) or T("ql_quests"))
   d.track:SetLabel(T(ns.QuestFloat and ns.QuestFloat.Tracking(mid) and "qf_untrack" or "qf_track"))
   d.track:SetShown(shown > 0 and ns.QuestFloat ~= nil)
+  d.route:SetShown(ns.Route ~= nil and ns.QuestFloat ~= nil and (ns.Route.Missing(mid) or 0) > 0)
 end
 QL._paintQuests = paintQuests
 
@@ -3061,6 +3074,7 @@ local function paint(d)
   if loot then
     paintLoot(d)
     d.track:Hide()
+    d.route:Hide()
     d.title:SetText(T("ql_loot"))
   else
     paintQuests(d)
@@ -3122,6 +3136,18 @@ function QL.AttachDrawer(parent, scroll, level, side)
     d.dirty = true
   end)
   d.track:Hide()
+  -- "Ruta": a la izquierda de Seguir
+  d.route = redButton(d, 24)
+  d.route:SetPoint("RIGHT", d.track, "LEFT", -6, 0)
+  d.route:SetLabel(T("rt_button"))
+  d.route:SetScript("OnEnter", function(self) tipLines(self, T("rt_button"), { T("rt_tip") }) end)
+  d.route:SetScript("OnLeave", hideTip)
+  d.route:SetScript("OnClick", function()
+    ns.UI.click()
+    if ns.QuestFloat and d.mid then ns.QuestFloat.ShowRoute(d.mid) end
+    d.dirty = true
+  end)
+  d.route:Hide()
   d.foot = UI.label(d, 11, UI.INK_SOFT)
   d.foot:SetPoint("BOTTOMLEFT", bg, "BOTTOMLEFT", 14, 8)
   d.foot:SetPoint("BOTTOMRIGHT", bg, "BOTTOMRIGHT", -14, 8)

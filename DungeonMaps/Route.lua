@@ -425,6 +425,8 @@ local function playerSpot()
   return nil
 end
 
+R.PlayerSpot = playerSpot
+
 local function build(st)
   if st.mode == "turnin" then return R.BuildTurnins(st.mid), nil end
   return R.Build(st.mid)
@@ -473,6 +475,14 @@ function R.DoneCount()
 end
 
 function R.Low() return lastLow end
+
+-- ¿la ruta acaba en la puerta? (sin entrada conocida, no)
+function R.HasDoor()
+  local st = state()
+  if not st then return false end
+  for _, k in ipairs(st.order) do if k == "door" then return true end end
+  return false
+end
 
 -- la que toca ha cambiado: el punto de ruta (o TomTom) a ella y una línea en el chat
 local function announce(st)

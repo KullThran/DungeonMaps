@@ -116,6 +116,7 @@ local function help()
     { " worldmap", "help_worldmap" },
     { " bosses", "help_bosses" },
     { " tracker", "help_tracker" },
+    { " route", "help_route" },
     { " locate", "help_locate" },
     { " scale <50-150>", "help_scale" },
     { " status", "help_status" },
@@ -136,6 +137,7 @@ local ALIAS = {
   capas = "layers", bienvenida = "welcome", ["bienvenido"] = "welcome", intro = "welcome",
   jefes = "bosses", boss = "bosses", raros = "bosses",
   rastreador = "tracker", seguidor = "tracker", bt = "tracker",
+  ruta = "route",
   version = "version", ["versión"] = "version", ver = "version", v = "version",
   colector = "collector", recolector = "collector",
   maqueta = "3d", ["3D"] = "3d", ["2d"] = "3d",
@@ -181,6 +183,11 @@ SlashCmdList.DUNGEONMAPS = function(msg)
     ns.WorldMapLayer.RefreshLabels()
     if ns.Atlas.IsShown() then ns.Atlas.Redraw() end
     ns.Print(T("bosses_toggle", yesno(ns.db.bosses)))
+  elseif cmd == "route" then
+    -- la mazmorra abierta en el atlas; si no, la de la ruta que va
+    local A, R = ns.Atlas, ns.Route
+    local mid = (A.IsShown() and A.Selected and A.Selected()) or (R and R.Active() and R.Active().mid)
+    if mid and ns.QuestFloat then ns.QuestFloat.ShowRoute(mid) else ns.Print("|cffe8c890/dmaps route|r %s", T("help_route")) end
   elseif cmd == "tracker" then
     if ns.DungeonTracker then ns.DungeonTracker.Toggle() end
   elseif cmd == "locate" then

@@ -39,6 +39,7 @@ local NODE_TEX = {
 }
 
 local frame, dirty, wait = nil, true, 0
+local paint   -- (más abajo)
 
 local function store()
   ns.db = ns.db or {}
@@ -235,10 +236,236 @@ local function units(mid)
 end
 QF._units = units
 
-local function paint()
+---------------------------------------------------------------------------
+-- Modo Ruta: las paradas de la ruta (Route.lua) en orden, la que toca resaltada
+---------------------------------------------------------------------------
+local ROUTE_ROW = ROW + OBJ
+local CUR_COLOR = { 1, 0.78, 0.25 }
+local ICON_WORK = "Interface\\GossipFrame\\IncompleteQuestIcon"
+local PORTAL = "Interface\\AddOns\\DungeonMaps\\Media\\Icons"
+
+local function routeHere(mid)
+  local R = ns.Route
+  local st = R and R.Active()
+  return st ~= nil and st.mid == mid
+end
+
+local function zoneName(ui)
+  local info = C_Map and C_Map.GetMapInfo and ns.Call(C_Map.GetMapInfo, ui)
+  return type(info) == "table" and info.name or nil
+end
+
+-- debajo de cada parada: la zona y, si es en tu continente, a cuántas yardas
+local function whereText(stop)
+  local R = ns.Route
+  if not stop.w then return T("rt_noplace"), INK_LOCK end
+  local text = zoneName(stop.w[1]) or "?"
+  local me = R.PlayerSpot()
+  local ca, xa, ya = R.World(stop.w)
+  local cb, xb, yb = me and R.World(me)
+  if ca and cb and ca == cb then
+    text = ("%s · %d yd"):format(text, math.floor(math.sqrt((xa - xb) ^ 2 + (ya - yb) ^ 2) + 0.5))
+  end
+  return text, INK_SOFT
+end
+
+-- guiar a una parada: el punto de ruta del juego (y TomTom) con una línea en el chat
+local function guideTo(stop, mid)
+  local R = ns.Route
+  local text = R.StopText(stop, mid)
+  if stop.w and QL().Waypoint then QL().Waypoint(stop.w, text) else ns.Print("%s (%s)", text, T("rt_noplace")) end
+end
+
+local function routeRow(f, i)
+  local r = f.rrows[i]
+  if r then return r end
+  r = CreateFrame("Button", nil, f.body)
+  r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  r:SetHeight(ROUTE_ROW)
+  r.hl = r:CreateTexture(nil, "HIGHLIGHT")
+  r.hl:SetAllPoints()
+  r.hl:SetColorTexture(1, 0.85, 0.45, 0.10)
+  r.icon = r:CreateTexture(nil, "ARTWORK")
+  r.icon:SetSize(17, 17)
+  r.icon:SetPoint("TOPLEFT", 0, -1)
+  r.fs = r:CreateFontString(nil, "ARTWORK")
+  r.fs:SetFont(ns.FONT_TEXT, 12, "")
+  r.fs:SetShadowOffset(1, -1)
+  r.fs:SetShadowColor(0, 0, 0, 1)
+  r.fs:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 6, -2)
+  r.fs:SetPoint("RIGHT", -2, 0)
+  r.fs:SetJustifyH("LEFT")
+  r.fs:SetWordWrap(false)
+  r.sub = r:CreateFontString(nil, "ARTWORK")
+  r.sub:SetFont(ns.FONT_TEXT, 10, "")
+  r.sub:SetShadowOffset(1, -1)
+  r.sub:SetShadowColor(0, 0, 0, 1)
+  r.sub:SetPoint("TOPLEFT", r.fs, "BOTTOMLEFT", 0, -2)
+  r.sub:SetPoint("RIGHT", -2, 0)
+  r.sub:SetJustifyH("LEFT")
+  r.sub:SetWordWrap(false)
+  -- la que toca: barra dorada a la izquierda y velo
+  r.stateTint = r:CreateTexture(nil, "BACKGROUND", nil, 1)
+  r.stateTint:SetPoint("TOPLEFT", -4, 0); r.stateTint:SetPoint("BOTTOMLEFT", -4, 0)
+  r.stateTint:SetWidth(170)
+  if CreateColor and r.stateTint.SetGradient then
+    r.stateTint:SetColorTexture(1, 1, 1, 1)
+    r.stateTint:SetGradient("HORIZONTAL", CreateColor(CUR_COLOR[1], CUR_COLOR[2], CUR_COLOR[3], 0.28),
+      CreateColor(CUR_COLOR[1], CUR_COLOR[2], CUR_COLOR[3], 0))
+  else
+    r.stateTint:SetColorTexture(CUR_COLOR[1], CUR_COLOR[2], CUR_COLOR[3], 0.12)
+  end
+  r.stateBar = r:CreateTexture(nil, "BORDER")
+  r.stateBar:SetPoint("TOPLEFT", -4, 0); r.stateBar:SetPoint("BOTTOMLEFT", -4, 0)
+  r.stateBar:SetWidth(3)
+  r.stateBar:SetColorTexture(CUR_COLOR[1], CUR_COLOR[2], CUR_COLOR[3], 1)
+  r:SetScript("OnEnter", function(self)
+    local stop = self.stop
+    if not (stop and GameTooltip) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:SetText(ns.Route.StopText(stop, f.mid), 1, 0.82, 0)
+    if stop.kind == "work" and stop.q then
+      for _, o in ipairs(QL().LogObjectives(stop.q[1]) or {}) do
+        GameTooltip:AddLine("·  " .. o.text, 0.85, 0.82, 0.75, true)
+      end
+    end
+    if not self.done then GameTooltip:AddLine(T("rt_skip") .. " (" .. (RIGHT_BUTTON_STRING or "clic derecho") .. ")", 0.55, 0.55, 0.55, true) end
+    GameTooltip:Show()
+  end)
+  r:SetScript("OnLeave", hideTip)
+  r:SetScript("OnClick", function(self, button)
+    if ns.UI and ns.UI.click then ns.UI.click() end
+    local stop = self.stop
+    if not stop then return end
+    if button == "RightButton" then
+      if not self.done then ns.Route.Skip(stop.key) end
+      paint()
+    else
+      guideTo(stop, f.mid)
+    end
+  end)
+  f.rrows[i] = r
+  return r
+end
+
+local function hideRoute(f)
+  for _, r in ipairs(f.rrows) do r:Hide() end
+  if f.endBtn then f.endBtn:Hide() end
+  f.foot:SetPoint("BOTTOMRIGHT", -PAD - 2, PAD - 1)
+end
+
+-- pinta la ruta; false si no toca (sin ruta de esta mazmorra, en Lista o dentro de la mazmorra)
+local function paintRoute(f)
+  local R = ns.Route
+  if not (R and store().mode == "route" and routeHere(f.mid) and not R.Paused()) then
+    hideRoute(f)
+    return false
+  end
+  -- lo de la lista, fuera
+  for _, r in ipairs(f.qrows) do r:Hide() end
+  for _, l in ipairs(f.lines) do l:Hide() end
+  for _, g in ipairs(f.guides) do g:Hide() end
+  for _, s in ipairs(f.secs) do s.fs:Hide(); s.line:Hide() end
+  for _, n in ipairs(f.nodes) do n:Hide() end
+  local L = QL()
+  local st = R.Active()
+  local map = ns.Maps and ns.Maps[f.mid]
+  f.title:SetText(map and ns.MapName(map) or ("#" .. f.mid))
+  local stops = R.Stops()
+  local done, total = R.DoneCount()
+  local secs = R.Total(R.PlayerSpot(), stops)
+  f.count:SetText(("%d/%d · %s"):format(done, total, T("rt_eta", math.max(1, math.ceil(secs / 60)))))
+  local showDone = store().showDone
+  local list = {}
+  for i, s in ipairs(stops) do list[#list + 1] = { stop = s, n = done + i } end
+  if showDone then
+    local n = 0
+    for _, k in ipairs(st.order) do
+      if st.done[k] or st.skipped[k] then
+        n = n + 1
+        local id = tonumber(k:match(":(%d+)$") or "")
+        list[#list + 1] = { stop = { key = k, kind = k:match("^(%a+)"), q = id and { id } or nil }, n = n, done = true }
+      end
+    end
+  end
+  local y = 0
+  for i, it in ipairs(list) do
+    local r = routeRow(f, i)
+    local stop = it.stop
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", f.body, "TOPLEFT", 4, -y)
+    r:SetPoint("RIGHT", f.body, "RIGHT", 0, 0)
+    r.stop, r.done, r.cur = stop, it.done and true or false, (i == 1 and not it.done) and true or false
+    r.icon:SetDesaturated(it.done and true or false)
+    r.icon:SetTexCoord(0, 1, 0, 1)
+    if stop.kind == "door" then
+      r.icon:SetTexture(PORTAL); r.icon:SetTexCoord(0.25, 0.5, 0.5, 0.75)
+    elseif stop.kind == "work" then
+      r.icon:SetTexture(ICON_WORK)
+    elseif stop.q then
+      L.QuestIcon(r.icon, stop.q[1])
+    else
+      r.icon:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+    end
+    r.fs:SetText(it.n .. ". " .. R.StopText(stop, f.mid))
+    local c = it.done and L.DONE_INK or (r.cur and CUR_COLOR) or INK_SOFT
+    r.fs:SetTextColor(c[1], c[2], c[3])
+    if it.done then
+      r.sub:SetText("")
+    else
+      local wt, wc = whereText(stop)
+      r.sub:SetText(wt)
+      r.sub:SetTextColor(wc[1], wc[2], wc[3])
+    end
+    r.stateBar:SetShown(r.cur)
+    r.stateTint:SetShown(r.cur)
+    r:Show()
+    y = y + ROUTE_ROW + 3
+  end
+  for i = #list + 1, #f.rrows do f.rrows[i]:Hide() end
+  f.empty:SetShown(#list == 0)
+  if #list == 0 then f.empty:SetText(T("rt_all")); y = 18 end
+  -- al pie: hechas (clic: verlas), la nota de nivel y de la entrada, y Terminar
+  local notes = {}
+  if done > 0 then notes[#notes + 1] = T("rt_done", done) end
+  local low = R.Low()
+  if low and low.n > 0 then notes[#notes + 1] = T("rt_low", low.n, low.level) end
+  if st.mode == "prep" and not R.HasDoor() then notes[#notes + 1] = T("rt_nodoor") end
+  f.foot:SetText(table.concat(notes, "  ·  "))
+  f.footBtn:SetShown(done > 0)
+  f.endBtn:SetLabel(T("rt_end"))
+  f.endBtn:Show()
+  f.foot:SetPoint("BOTTOMRIGHT", f.endBtn, "BOTTOMLEFT", -6, 0)
+  local footH = 24
+  local view = math.min(y, MAX_H - HEAD_H - PAD * 2 - footH)
+  f.scroll.frame:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -PAD - 8, PAD + footH)
+  f:SetSize(W, HEAD_H + PAD + view + footH + PAD)
+  f.scroll.SetContentHeight(y)
+  f.contentH, f.viewH = y, view
+  return true
+end
+
+-- el botón Lista / Ruta de la cabecera: sale si hay ruta de esta mazmorra o se puede hacer una
+local function paintModeButton(f)
+  local R = ns.Route
+  local b = f.modeBtn
+  local can = R and (routeHere(f.mid) or (R.Missing(f.mid) or 0) > 0)
+  if not can then
+    b:Hide(); b:SetWidth(1)
+    return
+  end
+  local route = store().mode == "route" and routeHere(f.mid)
+  b.fs:SetText(T(route and "rt_mode_list" or "rt_mode_route"))
+  b:SetWidth(math.max(24, (b.fs:GetStringWidth() or 30) + 10))
+  b:Show()
+end
+
+function paint()
   local f = frame
   dirty = false
   if not (f and f:IsShown() and f.mid) then return end
+  paintModeButton(f)
+  if paintRoute(f) then return end
   local L = QL()
   local mid = f.mid
   local map = ns.Maps and ns.Maps[mid]
@@ -474,7 +701,34 @@ local function build()
   x:SetScript("OnLeave", hideTip)
   f.close = x
   f.count:SetPoint("RIGHT", x, "LEFT", -4, 0)
-  f.title:SetPoint("RIGHT", f.count, "LEFT", -6, 0)
+  -- Lista / Ruta: lo que no es el modo de ahora
+  f.modeBtn = CreateFrame("Button", nil, f)
+  f.modeBtn:SetHeight(18)
+  f.modeBtn:SetPoint("RIGHT", f.count, "LEFT", -6, 0)
+  f.modeBtn.fs = f.modeBtn:CreateFontString(nil, "OVERLAY")
+  f.modeBtn.fs:SetFont(ns.FONT_TEXT, 11, "")
+  f.modeBtn.fs:SetShadowOffset(1, -1)
+  f.modeBtn.fs:SetShadowColor(0, 0, 0, 1)
+  f.modeBtn.fs:SetTextColor(1, 0.82, 0.45)
+  f.modeBtn.fs:SetPoint("CENTER")
+  f.modeBtn.hl = f.modeBtn:CreateTexture(nil, "HIGHLIGHT")
+  f.modeBtn.hl:SetAllPoints()
+  f.modeBtn.hl:SetColorTexture(1, 0.85, 0.45, 0.14)
+  f.modeBtn:SetScript("OnClick", function()
+    if ns.UI and ns.UI.click then ns.UI.click() end
+    local s = store()
+    if s.mode == "route" and routeHere(f.mid) then
+      s.mode = "list"
+    else
+      local R = ns.Route
+      if routeHere(f.mid) or (R and R.Start(f.mid)) then s.mode = "route" end
+    end
+    paint()
+  end)
+  f.modeBtn:SetScript("OnEnter", function(self) tip(self, T("rt_button"), { T("rt_tip") }) end)
+  f.modeBtn:SetScript("OnLeave", hideTip)
+  f.modeBtn:Hide()
+  f.title:SetPoint("RIGHT", f.modeBtn, "LEFT", -6, 0)
   -- la cabecera también arrastra la ventana (y su ayuda lo cuenta)
   f.grip = CreateFrame("Frame", nil, f)
   f.grip:SetPoint("TOPLEFT", f.head, "TOPLEFT"); f.grip:SetPoint("BOTTOMRIGHT", x, "BOTTOMLEFT")
@@ -491,7 +745,7 @@ local function build()
   f.scroll.frame:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -PAD - 8, PAD)
   f.body = f.scroll.child
   f.body:SetWidth(W - PAD * 2 - 8)
-  f.qrows, f.lines, f.guides, f.secs, f.nodes = {}, {}, {}, {}, {}
+  f.qrows, f.lines, f.guides, f.secs, f.nodes, f.rrows = {}, {}, {}, {}, {}, {}
   f.empty = f.body:CreateFontString(nil, "ARTWORK")
   f.empty:SetFont(ns.FONT_TEXT, 12, "")
   f.empty:SetTextColor(INK_SOFT[1], INK_SOFT[2], INK_SOFT[3])
@@ -513,6 +767,16 @@ local function build()
     paint()
   end)
   f.footBtn:SetScript("OnEnter", function() f.foot:SetTextColor(1, 0.85, 0.55) end)
+  -- Terminar ruta (solo en modo Ruta)
+  f.endBtn = QL().RedButton(f, 18)
+  f.endBtn:SetPoint("BOTTOMRIGHT", -PAD, PAD - 4)
+  f.endBtn:SetScript("OnClick", function()
+    if ns.UI and ns.UI.click then ns.UI.click() end
+    if ns.Route then ns.Route.Stop() end
+    store().mode = "list"
+    paint()
+  end)
+  f.endBtn:Hide()
   f.footBtn:SetScript("OnLeave", function() f.foot:SetTextColor(0.65, 0.60, 0.52) end)
 
   f:SetScript("OnUpdate", function(_, elapsed)
@@ -559,6 +823,23 @@ function QF.Show(mid)
   return frame
 end
 
+-- abrir en modo Ruta (y empezar la ruta de esta mazmorra si no es la que va)
+function QF.ShowRoute(mid)
+  if not mid then return end
+  local R = ns.Route
+  local ok = R and (routeHere(mid) or R.Start(mid))
+  QF.Show(mid)
+  store().mode = ok and "route" or "list"
+  paint()
+  return frame
+end
+
+function QF.Mode() return store().mode or "list" end
+function QF.SetMode(mode)
+  store().mode = mode
+  if frame then paint() end
+end
+
 function QF.Hide()
   if frame then frame:Hide() end
   store().mid = nil
@@ -579,6 +860,7 @@ function QF.Tracking(mid)
 end
 
 function QF.Refresh() dirty = true end
+ns.On("ROUTE_CHANGED", function() dirty = true end)
 function QF.Frame() return frame end
 QF._paint = paint
 
