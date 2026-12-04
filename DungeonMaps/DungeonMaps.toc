@@ -49,6 +49,7 @@ Seasons.lua
 Darkmoon.lua
 QuestLoot.lua
 QuestMarkers.lua
+Route.lua
 QuestFloat.lua
 QuestTracker.lua
 DungeonTracker.lua
