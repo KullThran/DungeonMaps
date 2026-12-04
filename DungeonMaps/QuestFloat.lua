@@ -451,7 +451,7 @@ local function paintModeButton(f)
   local b = f.modeBtn
   -- con la ruta de otra mazmorra en curso no se ofrece (se perdería sin avisar): el botón Ruta
   -- del atlas sí la cambia
-  local can = R and (routeHere(f.mid) or (not R.Active() and (R.Missing(f.mid) or 0) > 0))
+  local can = R and (routeHere(f.mid) or not R.Active())
   if not can then
     b:Hide(); b:SetWidth(1)
     return

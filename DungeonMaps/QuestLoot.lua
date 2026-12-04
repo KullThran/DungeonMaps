@@ -2663,7 +2663,7 @@ function QL.QuestMenu(anchor, mid, onPick)
   if menu:IsShown() and menu.anchor == anchor then menu:Hide() return menu end
   menu.anchor, menu.onPick, menu.offset, menu.mid = anchor, onPick, 0, mid
   menu.track:SetLabel(T(ns.QuestFloat and ns.QuestFloat.Tracking(mid) and "qf_untrack" or "qf_track"))
-  menu.route:SetShown(ns.Route ~= nil and ns.QuestFloat ~= nil and (ns.Route.Missing(mid) or 0) > 0)
+  menu.route:SetShown(ns.Route ~= nil and ns.QuestFloat ~= nil)
   menu.list = QL.MenuQuests(mid)
   local map = ns.Maps and ns.Maps[mid]
   menu.title:SetText(T("ql_menu_title", map and ns.MapName(map) or ("#" .. mid)) .. "  |cff9a8f80(" .. #menu.list .. ")|r")
@@ -3049,7 +3049,7 @@ local function paintQuests(d)
   d.title:SetText(shown > 0 and (T("ql_quests") .. "  |  " .. done .. "/" .. shown) or T("ql_quests"))
   d.track:SetLabel(T(ns.QuestFloat and ns.QuestFloat.Tracking(mid) and "qf_untrack" or "qf_track"))
   d.track:SetShown(shown > 0 and ns.QuestFloat ~= nil)
-  d.route:SetShown(ns.Route ~= nil and ns.QuestFloat ~= nil and (ns.Route.Missing(mid) or 0) > 0)
+  d.route:SetShown(ns.Route ~= nil and ns.QuestFloat ~= nil)
 end
 QL._paintQuests = paintQuests
 

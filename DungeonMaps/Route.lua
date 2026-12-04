@@ -561,7 +561,7 @@ function R.Start(mid, mode)
   local real = 0
   for _, s in ipairs(stops) do if s.kind ~= "door" then real = real + 1 end end
   if real == 0 then
-    ns.Print(T("rt_all"))
+    ns.Print(low and low.n > 0 and T("rt_next", T("rt_low", low.n, low.level)) or T("rt_all"))
     return false
   end
   setLive(stops)
