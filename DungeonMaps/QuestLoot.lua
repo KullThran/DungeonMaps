@@ -309,7 +309,7 @@ end
 
 function QL.Count(mid)
   local n = 0
-  for _, q in ipairs(QL.Quests(mid)) do if q[5] == "d" and forMe(q) then n = n + 1 end end
+  for _, q in ipairs(QL.Quests(mid)) do if q[5] == "d" and forMe(q) and QL.Available(q) then n = n + 1 end end
   return n
 end
 
@@ -937,6 +937,62 @@ local function duration(secs)
   return ("%d min"):format(math.max(1, math.floor(secs / 60 + 0.5)))
 end
 
+-- ¿se puede hacer ahora? (no lo es fuera de su fiesta o con la fase cerrada, ni sin la profesión
+-- que pide o por debajo de su nivel). Las que no, no cuentan en ningún total
+function QL.Available(q)
+  local S = ns.Seasons
+  local ss = S and S.State(q)
+  if ss and not ss.active then return false end
+  local sk = QL.SkillState(q)
+  if sk and (sk.state == "low" or sk.state == "none") then return false end
+  return true
+end
+
+-- el icono de su fiesta (del calendario de la build), delante del nombre
+function QL.HolidayMark(q, size)
+  local H = type(q) == "table" and q.ev and ns.Holidays and ns.Holidays[q.ev]
+  if not (H and H.icon) then return "" end
+  size = size or 15
+  return ("|T%d:%d:%d|t "):format(H.icon, size, size)
+end
+
+local SEASON_OFF, SEASON_ON = { 0.72, 0.72, 0.78 }, { 0.95, 0.78, 0.40 }
+local SKILL_COLOR = { ok = { 0.55, 0.85, 0.45 }, low = { 1, 0.7, 0.25 }, none = { 1, 0.42, 0.3 } }
+
+-- fiesta o fase: texto, color y si va apagada
+local function seasonText(ss)
+  if not ss then return nil end
+  if ss.active then
+    if ss.kind == "holiday" and ss.ends then
+      local S = ns.Seasons
+      local left = S and S.Now() and (ss.ends - S.Now()) * 60
+      if left and left > 0 then return T("ql_season_ends", duration(left)), SEASON_ON end
+    end
+    return nil
+  end
+  if ss.kind == "holiday" then
+    local DM = ns.Darkmoon
+    if ss.returns and DM and DM.DateText then return T("ql_season_back", DM.DateText(ss.returns)), SEASON_OFF, true end
+    return T("ql_sec_season"), SEASON_OFF, true
+  end
+  return T(ss.unconfirmed and "ql_phase_unconfirmed" or "ql_phase_closed"), SEASON_OFF, true
+end
+
+-- profesión: texto, color y si va apagada
+local function skillText(sk)
+  if not sk or sk.state == "unknown" then return nil end
+  if sk.state == "none" then return T("ql_prof_none"), SKILL_COLOR.none, true end
+  return ("%d/%d"):format(sk.have, sk.need), SKILL_COLOR[sk.state], sk.state == "low" or nil
+end
+
+-- lo de debajo de la tarjeta por fiesta, fase o profesión (lo de temporada primero): texto, color, apagada
+function QL.SeasonNote(q)
+  local S = ns.Seasons
+  local text, color, dim = seasonText(S and S.State(q))
+  if text then return text, color, dim end
+  return skillText(QL.SkillState(q))
+end
+
 function QL.Tips(q)
   local out = {}
   if type(q) ~= "table" then return out end
@@ -1030,6 +1086,17 @@ local function questTip(q)
     elseif q[4] == 2 then GameTooltip:AddLine(T("ql_horde"), 1, 0.35, 0.3) end
     if QL.IsForever(q) then GameTooltip:AddLine(QL.ForeverMark(14) .. T("ql_forever"), FOREVER[1], FOREVER[2], FOREVER[3]) end
     if QL.IsDarkmoon(q) then GameTooltip:AddLine(QL.DarkmoonMark(14) .. T("ql_dmf_quest"), 0.85, 0.55, 0.95) end
+    -- su fiesta o fase y cómo está; la profesión que pide y tu nivel
+    local ss = ns.Seasons and ns.Seasons.State(q)
+    if ss then
+      local name = (ss.kind == "holiday" and ns.Seasons.HolidayName(ss.id)) or ss.name or T("ql_sec_season")
+      local txt, c = seasonText(ss)
+      c = c or SEASON_ON
+      GameTooltip:AddLine(QL.HolidayMark(q, 14) .. name .. (txt and (": " .. txt) or ""), c[1], c[2], c[3], true)
+    end
+    local sk = QL.SkillState(q)
+    local skTxt, skC = skillText(sk)
+    if skTxt then GameTooltip:AddLine(skillName(sk.line) .. ": " .. skTxt, skC[1], skC[2], skC[3]) end
     -- su tipo (introductoria, escolta, con tiempo, repetible, élite...), en una línea
     local kinds = QL.QuestTypes(q)
     if #kinds > 0 then
@@ -1354,8 +1421,8 @@ local DUN_W = 26           -- el de dentro en la ficha (se pulsa)
 local CHAIN_INDENT = 14   -- sangría de las misiones de una cadena bajo su cabecera
 local LOCKED_COLOR = { 1, 0.42, 0.3 }  -- "Antes: ..." de las que no se pueden coger aún
 -- secciones de la lista de misiones, en este orden ("cls" = una por clase, la tuya primero)
-local SECTION_ORDER = { "log", "inside", "outside", "item", "cls", "locked", "rpt", "done" }
-local SECTION_CLOSED = { rpt = true, done = true }   -- las que empiezan plegadas
+local SECTION_ORDER = { "log", "inside", "outside", "item", "cls", "locked", "prof", "rpt", "done", "season" }
+local SECTION_CLOSED = { rpt = true, done = true, season = true }   -- las que empiezan plegadas
 -- icono de cada cabecera: archivo o atlas del juego, y su color
 local SECTION_ICON = {
   log = { file = "Interface\\GossipFrame\\ActiveQuestIcon" },
@@ -1365,6 +1432,8 @@ local SECTION_ICON = {
   locked = { atlas = "groupfinder-icon-lock", file = "Interface\\LFGFrame\\UI-LFG-ICON-LOCK" },
   rpt = { file = "Interface\\GossipFrame\\AvailableQuestIcon", color = { 0.35, 0.65, 1 } },
   done = { file = "Interface\\RaidFrame\\ReadyCheck-Ready" },
+  prof = { file = "Interface\\Icons\\Trade_BlackSmithing", crop = true },
+  season = { atlas = "groupfinder-icon-lock", file = "Interface\\LFGFrame\\UI-LFG-ICON-LOCK", color = { 0.7, 0.7, 0.75 } },
 }
 -- plegada o desplegada (se guarda; sin guardar, como dice SECTION_CLOSED, o abierta si wantOpen)
 function QL.SectionOpen(key, wantOpen)
@@ -1583,8 +1652,11 @@ local function questSections(mid)
   local units, unitOf = {}, {}
   for _, q in ipairs(QL.Quests(mid)) do
     if q[5] == "d" and forMe(q) then
-      shown = shown + 1
-      if QL.Status(q[1]) == "done" then done = done + 1 end
+      -- (fuera de temporada o sin la profesión no cuentan en el total, aunque salgan en su sección)
+      if QL.Available(q) then
+        shown = shown + 1
+        if QL.Status(q[1]) == "done" then done = done + 1 end
+      end
       local r = rootOf(q[1])
       local u = unitOf[r]
       if not u then u = { pos = #units + 1 }; unitOf[r] = u; units[#units + 1] = u end
@@ -1625,6 +1697,8 @@ local function questSections(mid)
       if inLog then secs.rpt.have = secs.rpt.have + 1 end
     elseif not cur then key = "done"
     elseif inLog then key = "log"
+    elseif ns.Seasons and (ns.Seasons.State(cur) or EMPTY_LIST).active == false then key = "season"
+    elseif (QL.SkillState(cur) or EMPTY_LIST).state and QL.SkillState(cur).state ~= "unknown" then key = "prof"
     elseif cfile then
       key = "cls:" .. cfile
       if not secs[key] then
@@ -1691,15 +1765,24 @@ local function questEntries(mid, isOpen)
       subColor = LOCKED_COLOR
       r, g, b = r * 0.7, g * 0.7, b * 0.7
     end
+    -- fiesta, fase o profesión: lo dice debajo (si no la llevas) y, si no puedes hacerla, va apagada
+    local note, noteColor, dim = QL.SeasonNote(q)
+    if note and not locked and not st then
+      sub, subColor = note, noteColor
+      if dim then r, g, b = r * 0.7, g * 0.7, b * 0.7 else dim = nil end
+    else
+      dim = nil
+    end
     local cfile = questClass(q)
     local text = QL.Title(q)
     if n then text = n .. ". " .. text end
+    text = QL.HolidayMark(q, 15) .. text
     if QL.IsForever(q) then text = QL.ForeverMark(15) .. text end
     out[#out + 1] = { h = QCARD_H, q = q, qid = q[1], text = text, color = { r, g, b }, state = st,
       sub = sub, subColor = subColor, inside = (q.start and q.start.i) and not locked or false,
       dmf = QL.IsDarkmoon(q),
       faction = crestOf(mid, q), classIcon = cfile and classCoords(cfile) or nil, tip = questTip(q),
-      indent = indent, locked = locked,
+      indent = indent, locked = locked, dim = dim,
       marker = ns.QuestMarkers and ns.QuestMarkers.ForQuest(q) or nil }
   end
   -- la cabecera de una cadena: el nombre de su primera misión, el icono y el color del paso que
@@ -1915,7 +1998,7 @@ local function paintCard(Q, c, s, y, w)
   c.icon:SetAlpha(1)
   if quest then
     questIcon(c.icon, s.qid)
-    if s.locked then c.icon:SetDesaturated(true); c.icon:SetAlpha(0.6) end
+    if s.locked or s.dim then c.icon:SetDesaturated(true); c.icon:SetAlpha(0.6) end
     tx = 42
   elseif chain then
     questIcon(c.icon, s.iconId)

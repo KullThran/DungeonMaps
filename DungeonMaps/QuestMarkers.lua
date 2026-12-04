@@ -87,8 +87,10 @@ local function available(q)
   local QL = ns.QuestLoot
   if QL.Status(q[1]) then return false end
   if QL._forMe and not QL._forMe(q) then return false end
+  if QL.Available and not QL.Available(q) then return false end   -- fuera de temporada o sin la profesión
   return #QL.Blockers(q) == 0
 end
+QM._available = available
 
 -- quién lleva cada marcador
 function QM.Update()
