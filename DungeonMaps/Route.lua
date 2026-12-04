@@ -393,3 +393,223 @@ function R.Missing(mid)
   end
   return n
 end
+
+---------------------------------------------------------------------------
+-- Seguir la ruta
+---------------------------------------------------------------------------
+-- la ruta de cada personaje: ns.db.routes["Nombre-Reino"] = { mid, mode = "prep"|"turnin",
+-- order = {claves}, done = {clave = true}, skipped = {clave = true}, inside = estaba dentro, next }
+local live, lastLow = {}, nil   -- las paradas de ahora (por clave) y las de nivel alto
+
+local function charKey()
+  return (ns.Call(UnitName, "player") or "?") .. "-" .. (ns.Call(GetRealmName) or "?")
+end
+local function state()
+  local all = ns.db and ns.db.routes
+  return type(all) == "table" and all[charKey()] or nil
+end
+local function save(st)
+  if not ns.db then return end
+  ns.db.routes = ns.db.routes or {}
+  ns.db.routes[charKey()] = st
+end
+
+local function playerSpot()
+  local CM = C_Map
+  local ui = CM and CM.GetBestMapForUnit and ns.Call(CM.GetBestMapForUnit, "player")
+  local pos = ui and CM.GetPlayerMapPosition and ns.Call(CM.GetPlayerMapPosition, ui, "player")
+  if type(pos) == "table" and pos.GetXY then
+    local ok, x, y = pcall(pos.GetXY, pos)
+    if ok and x and y then return { ui, x, y } end
+  end
+  return nil
+end
+
+local function build(st)
+  if st.mode == "turnin" then return R.BuildTurnins(st.mid), nil end
+  return R.Build(st.mid)
+end
+
+local function changed() ns.Fire("ROUTE_CHANGED") end
+
+-- texto de una parada: «Coger: Título», «Entrada: Mazmorra»…
+function R.StopText(stop, mid)
+  if not stop then return "" end
+  if stop.kind == "door" then
+    local st = state()
+    return T("rt_door", ns.MapName(mid or (st and st.mid)))
+  end
+  local title = stop.q and QL().Title(stop.q) or "?"
+  return T("rt_" .. stop.kind, title)
+end
+
+function R.Active() return state() end
+
+function R.Paused()
+  local st = state()
+  return st ~= nil and st.mode == "prep" and ns.CurrentInstance() == st.mid
+end
+
+-- las paradas que quedan, en orden
+local updating = false
+function R.Stops()
+  local st = state()
+  local out = {}
+  if not st then return out end
+  -- recién cargado (tras /reload no hay paradas en memoria): se miran ya
+  if not next(live) and not updating then R.Update() end
+  for _, k in ipairs(st.order) do
+    if live[k] and not st.done[k] and not st.skipped[k] then out[#out + 1] = live[k] end
+  end
+  return out
+end
+
+function R.Next() return R.Stops()[1] end
+
+function R.DoneCount()
+  local st = state()
+  if not st then return 0, 0 end
+  return #st.order - #R.Stops(), #st.order
+end
+
+function R.Low() return lastLow end
+
+-- la que toca ha cambiado: el punto de ruta (o TomTom) a ella y una línea en el chat
+local function announce(st)
+  local nx = R.Next()
+  local key = nx and nx.key or nil
+  if key == st.next then return end
+  st.next = key
+  if not nx or R.Paused() then return end
+  local text = R.StopText(nx, st.mid)
+  if nx.w and QL().Waypoint then
+    QL().Waypoint(nx.w, text)
+  else
+    ns.Print(T("rt_next", text))
+  end
+end
+
+-- ordenar lo que queda desde donde estás
+local function reorder(st, stops)
+  local keep = {}
+  for _, s in ipairs(stops) do
+    if not st.done[s.key] and not st.skipped[s.key] then keep[#keep + 1] = s end
+  end
+  local order = {}
+  -- las hechas siguen contando en el total: delante, en el orden que tenían
+  for _, k in ipairs(st.order or {}) do if st.done[k] or st.skipped[k] then order[#order + 1] = k end end
+  for _, s in ipairs(R.Order(playerSpot(), keep)) do order[#order + 1] = s.key end
+  st.order = order
+end
+
+local function setLive(stops)
+  live = {}
+  for _, s in ipairs(stops) do live[s.key] = s end
+end
+
+function R.Start(mid, mode)
+  if not mid then return false end
+  local st = { mid = mid, mode = mode or "prep", order = {}, done = {}, skipped = {}, inside = ns.CurrentInstance() == mid }
+  local stops, low = build(st)
+  lastLow = low
+  local real = 0
+  for _, s in ipairs(stops) do if s.kind ~= "door" then real = real + 1 end end
+  if real == 0 then
+    ns.Print(T("rt_all"))
+    return false
+  end
+  setLive(stops)
+  reorder(st, stops)
+  save(st)
+  announce(st)
+  changed()
+  return true
+end
+
+function R.Stop(silent)
+  if not state() then return end
+  save(nil)
+  live, lastLow = {}, nil
+  if not silent then ns.Print(T("rt_finished")) end
+  changed()
+end
+
+function R.Skip(key)
+  local st = state()
+  if not (st and key) then return end
+  st.skipped[key] = true
+  announce(st)
+  changed()
+end
+
+-- vuelve a mirar el registro y dónde estás
+function R.Update()
+  local st = state()
+  if not st then return end
+  updating = true
+  local ok, err = pcall(R._update, st)
+  updating = false
+  if not ok then error(err, 0) end
+end
+function R._forget() live = {} end   -- para las pruebas: como tras /reload
+
+function R._update(st)
+  local inside = ns.CurrentInstance() == st.mid
+  if st.mode == "prep" and inside then
+    -- dentro: la puerta está hecha y la ruta, en pausa
+    st.inside = true
+    st.done.door = true
+    changed()
+    return
+  end
+  if st.mode == "prep" and st.inside and not inside then
+    -- al salir: las entregas de fuera, o se acaba
+    st.inside = false
+    local t = R.BuildTurnins(st.mid)
+    if #t == 0 then R.Stop() return end
+    st.mode, st.order, st.done, st.skipped, st.next = "turnin", {}, {}, {}, nil
+    setLive(t)
+    reorder(st, t)
+    ns.Print(T("rt_turnins", #t))
+    announce(st)
+    changed()
+    return
+  end
+  local stops, low = build(st)
+  lastLow = low
+  setLive(stops)
+  local known, fresh = {}, false
+  for _, k in ipairs(st.order) do known[k] = true end
+  for _, s in ipairs(stops) do if not known[s.key] then fresh = true end end
+  -- las que ya no salen: hechas (el resto no se mueve)
+  for _, k in ipairs(st.order) do if not live[k] then st.done[k] = true end end
+  if fresh then reorder(st, stops) end
+  if st.mode == "turnin" and #R.Stops() == 0 then R.Stop() return end
+  announce(st)
+  changed()
+end
+
+-- eventos: el registro, entregar, cambiar de zona (con un poco de espera: llegan a ráfagas)
+local soon = false
+local function later()
+  if soon then return end
+  if C_Timer and C_Timer.After then
+    soon = true
+    C_Timer.After(0.5, function() soon = false; R.Update() end)
+  else
+    R.Update()
+  end
+end
+local ev = CreateFrame("Frame")
+for _, e in ipairs({ "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_LOG_UPDATE", "ZONE_CHANGED_NEW_AREA",
+  "PLAYER_ENTERING_WORLD" }) do
+  pcall(ev.RegisterEvent, ev, e)
+end
+ev:SetScript("OnEvent", function(_, event)
+  if event == "PLAYER_ENTERING_WORLD" then
+    -- una ruta guardada de una mazmorra que ya no está en los datos: fuera
+    local st = state()
+    if st and not (ns.Maps and ns.Maps[st.mid]) then save(nil) return end
+  end
+  if state() then later() end
+end)
