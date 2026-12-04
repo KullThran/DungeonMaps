@@ -445,11 +445,13 @@ local function paintRoute(f)
   return true
 end
 
--- el botón Lista / Ruta de la cabecera: sale si hay ruta de esta mazmorra o se puede hacer una
+-- el botón Lista / Ruta de la cabecera: sale si hay ruta de esta mazmorra o, sin ruta, se puede hacer una
 local function paintModeButton(f)
   local R = ns.Route
   local b = f.modeBtn
-  local can = R and (routeHere(f.mid) or (R.Missing(f.mid) or 0) > 0)
+  -- con la ruta de otra mazmorra en curso no se ofrece (se perdería sin avisar): el botón Ruta
+  -- del atlas sí la cambia
+  local can = R and (routeHere(f.mid) or (not R.Active() and (R.Missing(f.mid) or 0) > 0))
   if not can then
     b:Hide(); b:SetWidth(1)
     return
