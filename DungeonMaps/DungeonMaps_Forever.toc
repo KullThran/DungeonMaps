@@ -50,6 +50,7 @@ Darkmoon.lua
 QuestLoot.lua
 QuestMarkers.lua
 Route.lua
+RouteMap.lua
 QuestFloat.lua
 QuestTracker.lua
 DungeonTracker.lua

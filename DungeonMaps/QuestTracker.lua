@@ -578,7 +578,7 @@ end
 -- no según el lienzo (en Forever el lienzo va a 3 y su punto de ruta a 3005): se le pide a su gestor
 -- de capas la más alta (la del tipo superior, con un índice enorme da su último nivel) y, además, se
 -- mira lo que cuelga ya del lienzo
-local function aboveMapPins(c)
+local function aboveMapPins(c, skip)
   local top = (c:GetFrameLevel() or 0) + 3000
   local f = WorldMapFrame
   local get = f and f.GetPinFrameLevelsManager
@@ -591,7 +591,7 @@ local function aboveMapPins(c)
   if type(c.GetChildren) == "function" then
     local kids = { c:GetChildren() }
     for _, k in ipairs(kids) do
-      if k ~= pin and type(k) == "table" and type(k.GetFrameLevel) == "function" then
+      if k ~= pin and k ~= skip and type(k) == "table" and type(k.GetFrameLevel) == "function" then
         local lvl = k:GetFrameLevel()
         if type(lvl) == "number" then top = math.max(top, lvl + 1) end
       end
@@ -731,3 +731,5 @@ end
 
 function QP.Target() return target end
 function QP.Frame() return pin end
+-- para la ruta dibujada en el mapa (RouteMap.lua)
+QP.Canvas, QP.ShownMap, QP.AboveMapPins = canvas, shownMap, aboveMapPins
