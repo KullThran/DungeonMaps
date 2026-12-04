@@ -30,6 +30,7 @@ Data\Dungeons.lua
 Data\Levels.lua
 Data\NpcNames.lua
 Data\QuestTips.lua
+Data\Holidays.lua
 Data\TierSets.lua
 Data\ForeverArt.lua
 Locales.lua
