@@ -244,3 +244,152 @@ function R.Order(start, stops, cost)
   for _, s in ipairs(stops) do s._after = nil end
   return out
 end
+
+---------------------------------------------------------------------------
+-- Paradas
+---------------------------------------------------------------------------
+local function QL() return ns.QuestLoot end
+
+-- sitio de fuera de un lugar de los datos ({ w = {uiMap, x, y}, i = dentro, o = otra mazmorra })
+local function outside(place)
+  if type(place) ~= "table" or place.i or place.o then return nil end
+  local w = place.w
+  if w and w[1] and w[2] and w[3] then return w end
+  return nil
+end
+
+-- dónde están los objetivos de una misión que llevas (lo da el juego, si sabe)
+local function objectiveSpot(id)
+  local CQ = C_QuestLog
+  if not (CQ and CQ.GetNextWaypoint) then return nil end
+  local ok, ui, x, y = pcall(CQ.GetNextWaypoint, id)
+  if ok and type(ui) == "number" and type(x) == "number" and type(y) == "number" then return { ui, x, y } end
+  return nil
+end
+
+local function myLevel() return ns.Call(UnitLevel, "player") or 60 end
+
+-- previas que faltan, en orden (las de las previas primero), sin repetir
+local function chainOf(q, seen, out, depth)
+  if (depth or 0) > 12 then return out end
+  for _, p in ipairs(QL().Blockers(q)) do
+    if not seen[p[1]] then
+      seen[p[1]] = true
+      chainOf(p, seen, out, (depth or 0) + 1)
+      out[#out + 1] = p
+    end
+  end
+  return out
+end
+
+-- paradas de una misión de previa: coger, hacer, entregar (lo que quede); devuelve la última clave
+local function addSteps(stops, have, p, before)
+  local L = QL()
+  local id, st = p[1], L.Status(p[1])
+  local last = before
+  local function add(kind, w)
+    local key = kind .. ":" .. id
+    if have[key] then last = { key } return end
+    local s = { key = key, kind = kind, q = p, w = w, after = {} }
+    for _, k in ipairs(last or {}) do s.after[#s.after + 1] = k end
+    stops[#stops + 1] = s
+    have[key] = s
+    last = { key }
+  end
+  if not st then add("pick", outside(p.start)) end
+  if st ~= "ready" then add("work", st == "log" and objectiveSpot(id) or nil) end
+  add("turnin", outside(p.finish))
+  return last
+end
+
+-- las misiones de la mazmorra que cuentan: para ti, se pueden hacer, sin coger ni hacer
+local function candidates(mid)
+  local L = QL()
+  local list = {}
+  for _, q in ipairs(L.Quests(mid)) do
+    if q[5] == "d" and L._forMe(q) and L.Available(q) then list[#list + 1] = q end
+  end
+  return list
+end
+
+-- { paradas }, { n = las de nivel alto, level = el nivel con el que entrarían } o nil
+function R.Build(mid)
+  local L = QL()
+  local me = myLevel()
+  local stops, have = {}, {}
+  local low
+  for _, q in ipairs(candidates(mid)) do
+    if not L.Status(q[1]) then
+      local chain = chainOf(q, {}, {})
+      local need = q[3] or 0
+      for _, p in ipairs(chain) do if (p[3] or 0) > need then need = p[3] end end
+      if need > me then
+        low = low or { n = 0 }
+        low.n = low.n + 1
+        if not low.level or need < low.level then low.level = need end
+      else
+        -- previas: cada una después de las suyas
+        local ends = {}
+        for _, p in ipairs(chain) do
+          local before = {}
+          for _, b in ipairs(L.Blockers(p)) do
+            local k = have["turnin:" .. b[1]] and ("turnin:" .. b[1])
+            if k then before[#before + 1] = k end
+          end
+          local last = addSteps(stops, have, p, before)
+          ends[p[1]] = last
+        end
+        -- la misión: se coge fuera (o con un objeto) después de sus previas
+        local start = q.start
+        local w = outside(start)
+        if w or (type(start) == "table" and start.kind == "item" and not start.i and not start.o) then
+          local key = "pick:" .. q[1]
+          if not have[key] then
+            local s = { key = key, kind = "pick", q = q, w = w, after = {} }
+            for _, b in ipairs(L.Blockers(q)) do
+              if have["turnin:" .. b[1]] then s.after[#s.after + 1] = "turnin:" .. b[1] end
+            end
+            stops[#stops + 1] = s
+            have[key] = s
+          end
+        end
+      end
+    end
+  end
+  local door = ns.Entrances and ns.Entrances[mid]
+  if door then
+    local d = { key = "door", kind = "door", w = { door[1], door[2], door[3] }, after = {} }
+    for _, s in ipairs(stops) do d.after[#d.after + 1] = s.key end
+    stops[#stops + 1] = d
+  end
+  return stops, low
+end
+
+-- al salir: las misiones listas para entregar fuera
+function R.BuildTurnins(mid)
+  local L = QL()
+  local stops = {}
+  for _, q in ipairs(L.Quests(mid)) do
+    if q[5] == "d" and L._forMe(q) and L.Status(q[1]) == "ready" then
+      local w = outside(q.finish)
+      if w then stops[#stops + 1] = { key = "turnin:" .. q[1], kind = "turnin", q = q, w = w, after = {} } end
+    end
+  end
+  return stops
+end
+
+-- para la lista del atlas: cuántas faltan por coger fuera (o con previa pendiente); nil sin misiones
+function R.Missing(mid)
+  local L = QL()
+  local list = candidates(mid)
+  if #list == 0 then return nil end
+  local me, n = myLevel(), 0
+  for _, q in ipairs(list) do
+    if not L.Status(q[1]) and (q[3] or 0) <= me then
+      local start = q.start
+      local fromOutside = outside(start) or (type(start) == "table" and start.kind == "item" and not start.i and not start.o)
+      if fromOutside or #L.Blockers(q) > 0 then n = n + 1 end
+    end
+  end
+  return n
+end
