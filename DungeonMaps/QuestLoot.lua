@@ -888,20 +888,31 @@ local function skillName(line)
 end
 
 -- tus profesiones: nombre de la línea (en el idioma del cliente) -> nivel; false si el cliente no deja
--- leerlas. Se rehace con SKILL_LINES_CHANGED.
-local mySkills
+-- leerlas. Se rehace con SKILL_LINES_CHANGED. El juego solo da las líneas de las cabeceras abiertas
+-- en la ventana de habilidades: con una plegada, lo que no se ve no se sabe (partial)
+local mySkills, partial
 local function skillsKnown()
   if mySkills ~= nil then return mySkills end
   if type(GetNumSkillLines) ~= "function" or type(GetSkillLineInfo) ~= "function" then
     mySkills = false
     return mySkills
   end
-  mySkills = {}
   local ok, n = pcall(GetNumSkillLines)
-  for i = 1, (ok and tonumber(n) or 0) do
-    local okI, name, header, _, rank = pcall(GetSkillLineInfo, i)
-    if okI and type(name) == "string" and not header then mySkills[name] = tonumber(rank) or 0 end
+  n = ok and tonumber(n) or 0
+  -- (sin ninguna línea aún, antes de que carguen: no se guarda, se vuelve a mirar)
+  if n <= 0 then return false end
+  local known, cut = {}, false
+  for i = 1, n do
+    local okI, name, header, expanded, rank = pcall(GetSkillLineInfo, i)
+    if okI and type(name) == "string" then
+      if header then
+        if not expanded then cut = true end
+      else
+        known[name] = tonumber(rank) or 0
+      end
+    end
   end
+  mySkills, partial = known, cut
   return mySkills
 end
 function QL.ForgetSkills() mySkills = nil end
@@ -917,7 +928,7 @@ function QL.SkillState(q)
   local known = skillsKnown()
   if not known then return { line = line, need = need, have = 0, state = "unknown" } end
   local have = known[skillName(line)] or (SKILL_EN[line] and known[SKILL_EN[line]])
-  if not have then return { line = line, need = need, have = 0, state = "none" } end
+  if not have then return { line = line, need = need, have = 0, state = partial and "unknown" or "none" } end
   return { line = line, need = need, have = have, state = have >= need and "ok" or "low" }
 end
 
@@ -940,6 +951,9 @@ end
 -- ¿se puede hacer ahora? (no lo es fuera de su fiesta o con la fase cerrada, ni sin la profesión
 -- que pide o por debajo de su nivel). Las que no, no cuentan en ningún total
 function QL.Available(q)
+  -- (la que ya hiciste o llevas cuenta siempre, acabe o no su fiesta)
+  local st = type(q) == "table" and QL.Status(q[1])
+  if st == "done" or st == "log" or st == "ready" then return true end
   local S = ns.Seasons
   local ss = S and S.State(q)
   if ss and not ss.active then return false end
@@ -2616,10 +2630,11 @@ local function buildMenu()
 end
 
 -- las misiones de una instancia para la lista: las que te quedan, por nivel, y las hechas al final
+-- (sin las que no puedes hacer ahora: fuera de temporada o sin la profesión)
 function QL.MenuQuests(mid)
   local out = {}
   for _, q in ipairs(QL.Quests(mid)) do
-    if q[5] == "d" and forMe(q) then out[#out + 1] = q end
+    if q[5] == "d" and forMe(q) and QL.Available(q) then out[#out + 1] = q end
   end
   local pos = {}
   for i, q in ipairs(out) do pos[q] = i end
