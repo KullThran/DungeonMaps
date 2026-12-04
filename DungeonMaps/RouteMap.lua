@@ -23,7 +23,9 @@ local PULSE = 1.4
 local holder
 local pins, lines, shadows = {}, {}, {}
 local meLine, meShadow
-local version, drawnSig = 0, nil
+local version = 0
+local drawn = {}                         -- con qué se dibujó: mapa, tamaño, zoom, ruta, OpenMap
+local cache = {}                         -- dónde cae cada parada, para ese mapa y esa ruta
 
 local function QP() return ns.QuestPin end
 local function QL() return ns.QuestLoot end
@@ -60,6 +62,51 @@ function RM.Project(w, ui)
   local _, wx, wy = ns.Route.World(w)
   local x, y = (wy - b[3]) / (b[5] - b[3]), (wx - b[2]) / (b[4] - b[2])
   if inside(x, y) then return x, y end
+  return nil
+end
+
+---------------------------------------------------------------------------
+-- Con OpenMap: su mapa cosido enseña el mundo más allá de la zona de debajo, y su API lleva un
+-- sitio del mundo (continente y yardas) a ese lienzo, también fuera del rectángulo de la zona
+---------------------------------------------------------------------------
+local FAR = 1.5                          -- hasta dónde fuera de la zona de debajo (sus anchos)
+
+local function openMap()
+  local A = OpenMapAPI
+  if type(A) ~= "table" or type(A.IsStitched) ~= "function" or type(A.CanvasFromWorldPos) ~= "function" then
+    return false
+  end
+  local ok, on = pcall(A.IsStitched)
+  return ok and on == true
+end
+
+-- el sitio w en el mundo: continente y yardas (los límites de la build, o el juego)
+function RM.World(w)
+  local cont, wx, wy = ns.Route.World(w)
+  if cont then return cont, wx, wy end
+  local CM = C_Map
+  if not (w and w[1] and w[2] and w[3] and CM and CM.GetWorldPosFromMapPos and CreateVector2D) then return nil end
+  local ok, c, pos = pcall(CM.GetWorldPosFromMapPos, w[1], CreateVector2D(w[2], w[3]))
+  if not (ok and c and type(pos) == "table") then return nil end
+  local x, y = pos.x, pos.y
+  if pos.GetXY then
+    local ok2, gx, gy = pcall(pos.GetXY, pos)
+    if ok2 then x, y = gx, gy end
+  end
+  if type(x) ~= "number" or type(y) ~= "number" then return nil end
+  return c, x, y
+end
+
+-- el sitio w en el lienzo del mapa a la vista (0..1 el mapa de debajo); nil si no se ve
+function RM.Spot(w, ui, stitched)
+  if not stitched then return RM.Project(w, ui) end
+  local cont, wx, wy = RM.World(w)
+  if not cont then return nil end
+  local ok, x, y = pcall(OpenMapAPI.CanvasFromWorldPos, cont, wx, wy)
+  if ok and type(x) == "number" and type(y) == "number"
+    and x >= -FAR and x <= 1 + FAR and y >= -FAR and y <= 1 + FAR then
+    return x, y
+  end
   return nil
 end
 
@@ -171,20 +218,50 @@ local function hideAll()
   if meLine then meLine:Hide(); meShadow:Hide() end
 end
 
+-- por encima de las marcas del juego y, con OpenMap, de su dibujo
+local function relevel(c)
+  local lvl = QP().AboveMapPins(c, holder)
+  if openMap() and type(OpenMapAPI.ArtTopLevel) == "function" then
+    local ok, top = pcall(OpenMapAPI.ArtTopLevel)
+    if ok and type(top) == "number" then lvl = math.max(lvl, top + 1) end
+  end
+  holder:SetFrameLevel(math.min(9000, lvl))
+end
+
 local function ensure()
   if holder then return holder end
   local c = QP() and QP().Canvas and QP().Canvas()
   if not c then return nil end
   holder = CreateFrame("Frame", "DungeonMapsRouteMap", c)
   holder:SetAllPoints(c)
-  holder:SetFrameLevel(QP().AboveMapPins(c, holder))
+  relevel(c)
   holder:SetScript("OnUpdate", function() RM.Update() end)
   return holder
 end
 
--- lo que se dibujó depende del mapa a la vista, su tamaño, su zoom y la ruta
-local function signature(c, ui)
-  return table.concat({ ui or 0, c:GetWidth() or 0, c:GetHeight() or 0, c:GetScale() or 1, version }, ":")
+-- lo que se dibujó depende del mapa a la vista, su tamaño, su zoom, la ruta y OpenMap; se mira en
+-- cada fotograma, así que sin crear tablas ni textos
+local function same(c, ui, stitched)
+  return drawn.ui == ui and drawn.w == c:GetWidth() and drawn.h == c:GetHeight()
+    and drawn.s == c:GetScale() and drawn.v == version and drawn.st == stitched
+end
+
+local function remember(c, ui, stitched)
+  drawn.ui, drawn.w, drawn.h, drawn.s, drawn.v, drawn.st = ui, c:GetWidth(), c:GetHeight(), c:GetScale(), version, stitched
+end
+
+-- dónde cae cada parada (0..1 del lienzo), calculado una vez por mapa y ruta: acercar o alejar
+-- solo recoloca
+local function spotsFor(stops, ui, stitched)
+  if cache.ui == ui and cache.v == version and cache.st == stitched and cache.spots then return cache.spots end
+  local out = {}
+  for i, stop in ipairs(stops) do
+    local x, y
+    if stop.w then x, y = RM.Spot(stop.w, ui, stitched) end
+    out[i] = x and { x, y } or false
+  end
+  cache.ui, cache.v, cache.st, cache.spots = ui, version, stitched, out
+  return out
 end
 
 function RM.Draw()
@@ -192,9 +269,11 @@ function RM.Draw()
   local R = ns.Route
   local c = QP().Canvas()
   local ui = QP().ShownMap()
-  drawnSig = c and signature(c, ui) or nil
+  local stitched = openMap()
+  if c then remember(c, ui, stitched) end
   hideAll()
   if not (R and c and ui and R.Active() and not R.Paused()) then return end
+  if stitched ~= drawn.leveled then drawn.leveled = stitched; relevel(c) end
   local W, H = c:GetWidth() or 0, c:GetHeight() or 0
   local s = c:GetScale() or 1
   if s <= 0 then s = 1 end
@@ -202,10 +281,8 @@ function RM.Draw()
   local stops = R.Stops()
   local done = R.DoneCount()
   local spots = {}
-  for i, stop in ipairs(stops) do
-    local x, y
-    if stop.w then x, y = RM.Project(stop.w, ui) end
-    spots[i] = x and { x = x * W, y = -y * H } or false
+  for i, at in ipairs(spotsFor(stops, ui, stitched)) do
+    spots[i] = at and { x = at[1] * W, y = -at[2] * H } or false
   end
   -- líneas: entre paradas seguidas que caen las dos en este mapa
   local canLine = holder.CreateLine ~= nil
@@ -222,7 +299,7 @@ function RM.Draw()
     -- de ti a la siguiente
     local me = spots[1] and R.PlayerSpot()
     local mx, my
-    if me then mx, my = RM.Project(me, ui) end
+    if me then mx, my = RM.Spot(me, ui, stitched) end
     if mx then
       meShadow = meShadow or holder:CreateLine(nil, "BACKGROUND", nil, 0)
       meLine = meLine or holder:CreateLine(nil, "BACKGROUND", nil, 1)
@@ -259,8 +336,7 @@ end
 function RM.Update()
   local c = QP() and QP().Canvas and QP().Canvas()
   if not c then return end
-  local sig = signature(c, QP().ShownMap())
-  if sig ~= drawnSig then RM.Draw() end
+  if not same(c, QP().ShownMap(), openMap()) then RM.Draw() end
 end
 
 function RM.Pins() return pins end
@@ -279,8 +355,8 @@ local function hook()
   WorldMapFrame:HookScript("OnShow", function()
     if ensure() then
       local c = QP().Canvas()
-      if c then holder:SetFrameLevel(QP().AboveMapPins(c, holder)) end
-      drawnSig = nil
+      if c then relevel(c) end
+      drawn.ui = nil
     end
   end)
 end
