@@ -65,7 +65,7 @@ local function fromDungeons()
         q.prereqQuests or EMPTY_LIST, q.name, q.lname or EMPTY_LIST,
         start = q.start, finish = q.finish, obj = q.obj, rew = q.rew, rewc = q.rewc, money = q.money, xp = q.xp,
         cls = q.cls, nextQuests = q.nextQuests,
-        fv = q.fv }
+        fv = q.fv, ev = q.ev }
     end
     if #qs > 0 then ns.QuestData[mid] = qs end
     local lo = { bosses = {}, trash = d.trash or {}, names = d.names or {} }
