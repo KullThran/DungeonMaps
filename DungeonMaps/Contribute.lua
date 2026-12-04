@@ -64,6 +64,11 @@ function C.QuestLootAllowed()
   return allowed() and (tonumber(ns.db.shareNoticeV) or 1) >= 2
 end
 
+-- misiones de fase vistas abiertas (A:, también fuera de las mazmorras): con el texto que lo dice (versión 3)
+function C.PhaseShareAllowed()
+  return allowed() and (tonumber(ns.db.shareNoticeV) or 1) >= 3
+end
+
 local function bossOf(id, enc)
   local d = ns.BossData[id]
   if not (d and d.bosses) then return nil end
@@ -525,7 +530,7 @@ local function onQuery(hex, dist)
   end)
 end
 
--- misiones y botín aprendidos (QuestLearn.lua): M:, O:, L: y los consejos T:
+-- misiones y botín aprendidos (QuestLearn.lua): M:, O:, L:, los consejos T: y las fases abiertas A:
 function C.QueueQL(msg)
   if not (C.QuestLootAllowed() and type(msg) == "string" and #msg <= 255) then return end
   join()
@@ -538,7 +543,7 @@ local function onMessage(prefix, text, dist, sender)
   text, dist, sender = ns.Plain(text), ns.Plain(dist), ns.Plain(sender)
   if type(text) ~= "string" or type(sender) ~= "string" then return end
   local kind = text:sub(1, 2)
-  local ql = kind == "M:" or kind == "O:" or kind == "L:" or kind == "T:"
+  local ql = kind == "M:" or kind == "O:" or kind == "L:" or kind == "T:" or kind == "A:"
   if kind ~= "R:" and kind ~= "S:" and kind ~= "Q:" and not ql then return end
   if sender:gsub("%-.*$", "") == Call(UnitName, "player") then return end   -- mi propio eco
   if #text > 255 then C.stats.dropped = C.stats.dropped + 1 return end

@@ -420,9 +420,25 @@ end
 ---------------------------------------------------------------------------
 -- Misiones
 ---------------------------------------------------------------------------
+-- una misión de fase de Forever (Data/Phases.lua) que se ofrece o se coge está abierta: se guarda en
+-- db.qlOpen (día) y se comparte una vez con A:<id>, para que los demás la vean disponible
+local function notePhaseOpen(qid)
+  local S = ns.Seasons
+  local st = S and S.State({ qid })
+  if not (st and st.kind == "phase") then return end
+  ns.db.qlOpen = type(ns.db.qlOpen) == "table" and ns.db.qlOpen or {}
+  if ns.db.qlOpen[qid] then return end
+  ns.db.qlOpen[qid] = math.floor((time and time() or 0) / 86400)
+  S.Invalidate()
+  if ns.QuestLoot and ns.QuestLoot.Refresh then ns.QuestLoot.Refresh() end
+  local C = ns.Contribute
+  if C and C.QueueQL and C.PhaseShareAllowed and C.PhaseShareAllowed() then C.QueueQL("A:" .. qid) end
+end
+
 local function onDetail()
   local qid = Call(GetQuestID)
   if not qid or qid == 0 then detail = nil return end
+  notePhaseOpen(qid)
   local kind, id, name = questUnit()
   local place, inside = here()
   -- compartida por otro jugador: quien la ofrece no dice dónde empieza
@@ -437,6 +453,7 @@ local function onAccepted(a, b)
   -- clásico: (índice en el registro, misión); los clientes nuevos dan solo la misión
   local qid = tonumber(b) or tonumber(a)
   if not qid then return end
+  notePhaseOpen(qid)
   local d = (detail and detail.qid == qid) and detail or nil
   learnTipsOnAccept(qid, d and d.ghost)
   local _, _, header = logEntry(qid)
@@ -658,6 +675,13 @@ local function sharedQuest(S, mid, qid, src)
   return e
 end
 
+-- ¿la han visto abierta (misión de fase) al menos dos jugadores con Dungeon Maps?
+function QN.OpenShared(qid)
+  local S = ns.db and ns.db.qlShared
+  local e = type(S) == "table" and type(S.open) == "table" and S.open[qid]
+  return (e and (e.n or 0) >= 2) and true or false
+end
+
 function QN.OnShared(text, src)
   if not (ns.db and type(text) == "string" and type(src) == "string") then return false end
   local S = shared()
@@ -677,6 +701,18 @@ function QN.OnShared(text, src)
     end
     e.start = e.start or parsePlace(st, sname)
     e.finish = e.finish or parsePlace(fi, fname)
+  elseif kind == "A:" then
+    -- otro jugador vio abierta una misión de fase: cuenta con dos fuentes (QN.OpenShared)
+    local qid = tonumber(text:match("^A:(%d+)$"))
+    if not (qid and qid > 0 and qid < 1e7) then return false end
+    S.open = S.open or {}
+    local e = S.open[qid]
+    if not e then
+      if count(S.open) >= MAX_TIP_Q then return false end
+      e = { src = {}, n = 0 }; S.open[qid] = e
+    end
+    if not e.src[src] and e.n < MAX_SRC then e.src[src] = true; e.n = e.n + 1 end
+    if ns.Seasons then ns.Seasons.Invalidate() end
   elseif kind == "T:" then
     local qid, code = text:match("^T:(%d+):(%w+)$")
     qid = tonumber(qid)

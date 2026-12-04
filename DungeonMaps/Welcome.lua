@@ -16,7 +16,7 @@ local NOTICE_W, NOTICE_H = 480, 360
 local LOGO_OUT = 62   -- lo que el logo asoma por encima del borde
 -- versión del texto de la casilla de compartir: 2 = jefes, misiones y botín. Quien vio la 1
 -- (solo jefes) ve el aviso una vez más y, mientras, solo se comparten jefes
-W.NOTICE_VERSION = 2
+W.NOTICE_VERSION = 3
 local LOGO = "Interface\\AddOns\\DungeonMaps\\Media\\Logo"
 local frame, notice
 local offered, noticeOffered = false, false
