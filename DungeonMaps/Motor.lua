@@ -1134,7 +1134,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_STARTED_MOVING")
 events:RegisterEvent("PLAYER_STOPPED_MOVING")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
-pcall(events.RegisterEvent, events, "COMBAT_LOG_EVENT_UNFILTERED")
+-- (el registro de combate ya no se puede escuchar: pedirlo es ADDON_ACTION_FORBIDDEN)
 pcall(events.RegisterEvent, events, "ENCOUNTER_START")
 events:SetScript("OnEvent", function(_, event, a1, a2)
   if event == "PLAYER_STARTED_MOVING" then moving = true
@@ -1151,15 +1151,6 @@ events:SetScript("OnEvent", function(_, event, a1, a2)
   elseif event == "ENCOUNTER_START" and running and log then
     local enc = tonumber(ns.Plain(a1))
     if enc then logLine(("E;%.1f;%d"):format(GetTime() - log.t0, enc)) end
-  elseif event == "COMBAT_LOG_EVENT_UNFILTERED" and running then
-    local ok, _, sub, _, _, _, _, _, guid = pcall(CombatLogGetCurrentEventInfo)
-    if ok and not ns.IsSecret(sub) and not ns.IsSecret(guid) and (sub == "UNIT_DIED" or sub == "PARTY_KILL") then
-      local npc = npcOf(guid)
-      if npc then
-        markDead(guid, npc)
-        if log then logLine(("D;%.1f;%d"):format(GetTime() - log.t0, npc)) end
-      end
-    end
   end
 end)
 
