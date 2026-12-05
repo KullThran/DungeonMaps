@@ -262,8 +262,10 @@ local function whereText(stop)
   local text = zoneName(stop.w[1]) or "?"
   local me = R.PlayerSpot()
   local ca, xa, ya = R.World(stop.w)
-  local cb, xb, yb = me and R.World(me)
-  if ca and cb and ca == cb then
+  -- no "me and R.World(me)": "and" keeps only the first value (the continent)
+  local cb, xb, yb
+  if me then cb, xb, yb = R.World(me) end
+  if ca and cb and ca == cb and xb and yb then
     text = ("%s · %d yd"):format(text, math.floor(math.sqrt((xa - xb) ^ 2 + (ya - yb) ^ 2) + 0.5))
   end
   return text, INK_SOFT
