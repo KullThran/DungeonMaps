@@ -306,11 +306,14 @@ function W.OnUpdate()
   ns.Allies.Draw("world", overlay, canvas)
 
   statusText:SetText(ns.Locator.IsRunning() and ns.Locator.Status() or T("locator_off"))
-  if fixed then
+  -- con el motor propio la flecha sale también cuando aún no está seguro, más tenue
+  local guess = x and not fixed and ns.Locator.UsingMotor and ns.Locator.UsingMotor()
+  if fixed or guess then
     local dx, dy = canvas:Project(x, y)
     arrow.holder:ClearAllPoints()
     arrow.holder:SetPoint("CENTER", overlay, "CENTER", dx, -dy)
     arrow:SetRotation(heading or 0)
+    arrow.holder:SetAlpha(fixed and 1 or 0.45)
     arrow.holder:Show()
   else
     arrow.holder:Hide()

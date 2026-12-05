@@ -43,7 +43,7 @@ local INJECT = 0.05        -- parte de hipótesis nuevas alrededor de lo que ves
 local TRAIL_W = 0.9        -- en marcha y sin nada a la vista: fuera de tu rastro pesa menos
 local CLUSTER2 = 12 * 12   -- radio del grupo más denso (yd²)
 local CANDIDATES = 40
-local FIX_SPREAD = 15      -- dispersión (yd) por debajo de la cual la posición se da por buena
+local FIX_SHARE = 0.5      -- parte del peso en el grupo más denso para dar la posición por buena
 local TRAIL_SPREAD = 12
 local BUCKET = 48          -- yd por cubo de la rejilla de enemigos
 local NPC_BUCKET = 64      -- yd por cubo del índice de cada tipo (lo visto: hasta RANGE + paseo)
@@ -227,6 +227,7 @@ end
 ---------------------------------------------------------------------------
 local PX, PY, PZ, PH, PW, PA = {}, {}, {}, {}, {}, {}
 local estX, estY, estZ, spread, share
+local core = 0            -- radio (yd) del grupo más denso
 local trail = {}
 local deadGuid = {}       -- GUID de los que ya se contaron muertos
 local zoneUid             -- copia de la mazmorra (de los GUID): en otra copia, todos vivos otra vez
@@ -347,15 +348,16 @@ local function estimate()
     if w > bw then best, bw = c, w end
   end
   local cx, cy = PX[best], PY[best]
-  local sx, sy, sz, sw = 0, 0, 0, 0
+  local sx, sy, sz, sw, s2 = 0, 0, 0, 0, 0
   for i = 1, N do
     local dx, dy = PX[i] - cx, PY[i] - cy
     if dx * dx + dy * dy < CLUSTER2 then
       local w = PW[i]
-      sx, sy, sz, sw = sx + PX[i] * w, sy + PY[i] * w, sz + PZ[i] * w, sw + w
+      sx, sy, sz, sw, s2 = sx + PX[i] * w, sy + PY[i] * w, sz + PZ[i] * w, sw + w, s2 + (dx * dx + dy * dy) * w
     end
   end
   estX, estY, estZ = sx / sw, sy / sw, sz / sw
+  core = sqrt(s2 / sw)
   local acc = 0
   for i = 1, N do
     local dx, dy = PX[i] - estX, PY[i] - estY
@@ -837,7 +839,10 @@ end
 function M.Get()
   if not running or not estX then return nil end
   local now = GetTime()
-  local fixed = spread < FIX_SPREAD and (share or 0) > 0.5
+  -- buena si el grupo más denso reúne más de la mitad del peso (en la simulación: el 83 % del
+  -- tiempo, con 10 yd de mediana); el error que se da mezcla su radio con lo que queda fuera
+  local fixed = (share or 0) > FIX_SHARE
+  local sigma = sqrt(core * core + (1 - (share or 0)) * spread * spread)
   local m = (ns.Locator and ns.Locator.SmoothFactor and ns.Locator.SmoothFactor()) or 1
   local gap = dispT and min(now - dispT, 0.5) or 0
   if dispX and gap <= 0 then
@@ -862,9 +867,9 @@ function M.Get()
   end
   if wasOut then status = T("motor_out")
   elseif hintPlates then status = T("motor_plates")
-  elseif fixed then status = T("motor_fixed", floor(spread + 0.5))
+  elseif fixed then status = T("motor_fixed", floor(sigma + 0.5))
   else status = T("motor_calc") end
-  return dispX, dispY, estZ, heading, spread, fixed, lastSpeed
+  return dispX, dispY, estZ, heading, sigma, fixed, lastSpeed
 end
 
 function M.Status() return status end

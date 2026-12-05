@@ -1535,7 +1535,9 @@ function A.Redraw()
   end
   for i = n + 1, #trailDots do trailDots[i]:Hide() end
 
-  if live and fixed then
+  local guess = live and x and not fixed and ns.Locator.UsingMotor and ns.Locator.UsingMotor()
+  if (live and fixed) or guess then
+    marker:SetAlpha(fixed and 1 or 0.45)
     local dx, dy = v:Project(x, y, z)
     marker:ClearAllPoints()
     marker:SetPoint("CENTER", mapArea, "CENTER", dx, -dy)
