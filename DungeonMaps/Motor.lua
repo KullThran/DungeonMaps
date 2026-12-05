@@ -25,7 +25,7 @@ ns.Motor = M
 local N = 400              -- hipótesis
 local DT = 0.1             -- s por paso
 local OBS_EVERY = 0.5      -- s entre lecturas de las barras de nombre
-local RANGE = 45           -- yd a las que salen las barras de nombre (nameplateMaxDistance)
+local RANGE = 45           -- yd a las que salen las barras de nombre (se lee de nameplateMaxDistance)
 local NEAR = 28            -- yd de CheckInteractDistance(unidad, 4)
 local STEP_Z = 2.5         -- desnivel máximo entre casillas vecinas al andar
 local FALL_Z = 40          -- al caer se puede bajar todo esto
@@ -230,6 +230,12 @@ end
 -- Hipótesis
 ---------------------------------------------------------------------------
 local PX, PY, PZ, PH, PW, PA = {}, {}, {}, {}, {}, {}
+-- Enemigos sin nombre muertos: cada hipótesis lleva su propia lista (sitio -> true), la de los
+-- que habrían muerto si ella fuera la buena. Las listas se comparten entre hipótesis y no se
+-- tocan: una muerte nueva hace otra lista.
+local NOKILL = {}
+local PK = {}
+for i = 1, N do PK[i] = NOKILL end
 local estX, estY, estZ, spread, share
 local core = 0            -- radio (yd) del grupo más denso
 local trail = {}
@@ -300,6 +306,7 @@ local function seedAround(c, sigma)
   for i = n + 1, N do   -- relleno con copias si el suelo cercano es poco
     local j = random(1, n)
     PX[i], PY[i], PZ[i], PA[i], PH[i], PW[i] = PX[j], PY[j], PZ[j], PA[j], random() * 2 * pi, 1
+    PK[i] = PK[j]
   end
   return true
 end
@@ -323,17 +330,17 @@ local function resample(tot)
   local step = tot / N
   local u = random() * step
   local c, i = PW[1], 1
-  local nx, ny, nz, nh, na = {}, {}, {}, {}, {}
+  local nx, ny, nz, nh, na, nk = {}, {}, {}, {}, {}, {}
   for k = 1, N do
     while u > c and i < N do
       i = i + 1
       c = c + PW[i]
     end
-    nx[k], ny[k], nz[k], na[k] = PX[i], PY[i], PZ[i], PA[i]
+    nx[k], ny[k], nz[k], na[k], nk[k] = PX[i], PY[i], PZ[i], PA[i], PK[i]
     nh[k] = PH[i] + gauss() * 0.05
     u = u + step
   end
-  PX, PY, PZ, PH, PA = nx, ny, nz, nh, na
+  PX, PY, PZ, PH, PA, PK = nx, ny, nz, nh, na, nk
   for k = 1, N do PW[k] = 1 end
 end
 
@@ -394,7 +401,62 @@ local function fits(j, px, py, pz, near)
 end
 
 -- obs agrupado: { {npc, cerca, cuántos}, ... } (ver group)
-local function likelihood(px, py, pz, groups, seen, plates)
+-- Enemigos sin nombre: dentro de las mazmorras el juego oculta quién es cada uno (GUID y nombre
+-- secretos), pero deja ver cuántas barras de nombre hay y cuántas están a menos de NEAR. En cada
+-- hipótesis se cuentan los sitios de enemigos vivos que tendrías que ver seguro y los que podrías
+-- ver como mucho; lo que ves tiene que caber entre los dos.
+local function anonLikelihood(px, py, pz, anon, plates, killed)
+  local X, Y, Z, SD = mobs.X, mobs.Y, mobs.Z, mobs.D
+  local alive, buckets, members = mobs.alive, mobs.buckets, mobs.members
+  local sure, can, nearSure, nearCan = 0, 0, 0, 0
+  local bx, by = floor(px / BUCKET), floor(py / BUCKET)
+  for gx = bx - 1, bx + 1 do
+    for gy = by - 1, by + 1 do
+      local b = buckets[(gx + 2048) * 4096 + gy + 2048]
+      if b then
+        for k = 1, #b do
+          local j = b[k]
+          local g = members[j]
+          local life = alive[j]
+          if g then
+            life = 0
+            for q = 1, #g do life = life + alive[g[q]] end
+          end
+          if killed[j] then life = 0 end
+          if life > 0.02 then
+            local dx, dy, dz = X[j] - px, Y[j] - py, Z[j] - pz
+            local d2, sd = dx * dx + dy * dy + dz * dz, SD[j]
+            local r = RANGE + sd + 3
+            if d2 <= r * r then
+              can = can + 1
+              r = NEAR + sd + 3
+              if d2 <= r * r then nearCan = nearCan + 1 end
+              r = RANGE - sd - NEG_MARGIN
+              if r > 0 and d2 <= r * r then
+                sure = sure + life * aliveQ
+                r = NEAR - sd - NEG_MARGIN
+                if r > 0 and d2 <= r * r then nearSure = nearSure + life * aliveQ end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  local f = 1
+  if anon.n > can then f = f * W_OBS ^ (anon.n - can) end
+  if anon.near > nearCan then f = f * W_OBS ^ (anon.near - nearCan) end
+  if plates then
+    local m = sure - anon.n
+    if m > 0 then f = f * NEG_BASE ^ min(m, NEG_MAX) end
+    m = nearSure - anon.near
+    if m > 0 then f = f * NEG_BASE ^ min(m, NEG_MAX) end
+  end
+  return f
+end
+
+local function likelihood(px, py, pz, groups, seen, plates, anon, killed)
+  if anon then return anonLikelihood(px, py, pz, anon, plates, killed or NOKILL) end
   local f = 1
   local bx, by = floor(px / NPC_BUCKET), floor(py / NPC_BUCKET)
   for g = 1, #groups do
@@ -485,6 +547,10 @@ local function learnAlive(obs)
   local X, Y, Z, SD, alive, buckets, members = mobs.X, mobs.Y, mobs.Z, mobs.D, mobs.alive, mobs.buckets,
     mobs.members
   local want = 0
+  local hb, ks = -1, NOKILL      -- los muertos sin nombre de la hipótesis que más pesa
+  for i = 1, N do
+    if PW[i] > hb then hb, ks = PW[i], PK[i] end
+  end
   local bx, by = floor(estX / BUCKET), floor(estY / BUCKET)
   for gx = bx - 1, bx + 1 do
     for gy = by - 1, by + 1 do
@@ -494,7 +560,7 @@ local function learnAlive(obs)
           local j = b[k]
           local r = RANGE - SD[j] - NEG_MARGIN - core
           local dx, dy, dz = X[j] - estX, Y[j] - estY, Z[j] - (estZ or Z[j])
-          if r > 0 and dx * dx + dy * dy + dz * dz <= r * r then
+          if r > 0 and not ks[j] and dx * dx + dy * dy + dz * dz <= r * r then
             local g = members[j]
             if g then
               for q = 1, #g do want = want + alive[g[q]] end
@@ -552,19 +618,34 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
   end
   if obs and mobs then
     local seen, groups, gi = {}, {}, {}
+    -- si alguno llega sin nombre se cuentan todos sin nombre (no se mezclan las dos cuentas)
+    local anon
     for _, o in ipairs(obs) do
+      if o[1] == 0 then anon = { n = 0, near = 0 }; break end
+    end
+    if anon then
+      for _, o in ipairs(obs) do
+        anon.n = anon.n + 1
+        if o[2] then anon.near = anon.near + 1 end
+      end
+    end
+    for _, o in ipairs(anon and {} or obs) do
       seen[o[1]] = (seen[o[1]] or 0) + 1
       local key = o[1] .. (o[2] == nil and "?" or o[2] and "<" or ">")
       local g = gi[key]
       if g then g[3] = g[3] + 1 else g = { o[1], o[2], 1 }; gi[key] = g; groups[#groups + 1] = g end
     end
     -- hipótesis casi en el mismo sitio (misma casilla de 2 yd y altura) comparten la cuenta
-    local memo = {}
+    -- (sin nombres, solo si además llevan la misma lista de muertos)
+    local memos = {}
     for i = 1, N do
       local key = ((floor(PX[i] / 2) + 8192) * 16384 + floor(PY[i] / 2) + 8192) * 128 + floor(PZ[i] / 3) % 128
+      local ks = anon and PK[i] or NOKILL
+      local memo = memos[ks]
+      if not memo then memo = {}; memos[ks] = memo end
       local l = memo[key]
       if not l then
-        l = likelihood(PX[i], PY[i], PZ[i], groups, seen, plates)
+        l = likelihood(PX[i], PY[i], PZ[i], groups, seen, plates, anon, ks)
         memo[key] = l
       end
       PW[i] = PW[i] * l
@@ -575,6 +656,15 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
     for _, o in ipairs(obs) do
       if mobs.byNpc[o[1]] then usable[#usable + 1] = o end
     end
+    -- sin nombres: alrededor de cualquier sitio de enemigo vivo, a la distancia de lo que ves
+    local anyList
+    if anon and anon.n > 0 then
+      anyList = {}
+      for j = 1, mobs.n do
+        if mobs.alive[j] > 0.02 then anyList[#anyList + 1] = j end
+      end
+      if #anyList > 0 then usable[1] = { 0, anon.near > 0 or nil } else anyList = nil end
+    end
     if #usable > 0 then
       local X, Y, Z = mobs.X, mobs.Y, mobs.Z
       local wmean = 0
@@ -583,7 +673,7 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       for _ = 1, floor(N * INJECT) do
         for _ = 1, INJECT_TRIES do
           local o = usable[random(1, #usable)]
-          local list = mobs.byNpc[o[1]]
+          local list = anyList or mobs.byNpc[o[1]]
           local j = list[random(1, #list)]
           local r = (o[2] == nil and random() * RANGE) or (o[2] and random() * NEAR) or (NEAR + random() * (RANGE - NEAR))
           local ang = random() * 2 * pi
@@ -594,9 +684,10 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
             if h then break end
           end
           if h and not (sub and knownName[sub] and areaName[a] and areaName[a] ~= sub)
-            and random() < likelihood(nx, ny, h, groups, seen, plates) then
+            and random() < likelihood(nx, ny, h, groups, seen, plates, anon, PK[random(1, N)]) then
             local k = random(1, N)
             PX[k], PY[k], PZ[k], PA[k], PH[k], PW[k] = nx, ny, h, a, random() * 2 * pi, wmean
+            PK[k] = PK[random(1, N)]
             break
           end
         end
@@ -639,6 +730,16 @@ local function cvarOn(name)
   return v == "1"
 end
 
+-- hasta dónde salen las barras de nombre: lo que tengas en nameplateMaxDistance (en clásico suele
+-- ser 20); hasta 48, lo que mira la rejilla de enemigos
+local function readRange()
+  local v
+  if C_CVar and C_CVar.GetCVar then v = tonumber(Call(C_CVar.GetCVar, "nameplateMaxDistance"))
+  elseif GetCVar then v = tonumber(Call(GetCVar, "nameplateMaxDistance")) end
+  if v and v >= 10 then RANGE = min(v, 48) end
+  return RANGE
+end
+
 -- ¿salen las barras de nombre de todos los enemigos cercanos? (si no, lo que no se ve no dice nada)
 local function platesLive()
   if not cvarOn("nameplateShowEnemies") then return false end
@@ -655,6 +756,7 @@ local function newCopy(guid)
   if not z or z == zoneUid or not mobs then return end
   if zoneUid then
     for j = 1, mobs.n do mobs.alive[j] = mobs.init[j] end
+    for i = 1, N do PK[i] = NOKILL end
     deadGuid = {}
     aliveQ = 1
   end
@@ -696,6 +798,54 @@ local function markDead(guid, npc)
 end
 M.MarkDead = markDead
 
+-- Un enemigo sin nombre ha muerto a tu lado: lo mismo, pero vale el sitio vivo más cercano de
+-- cualquier tipo.
+local function markDeadAnon()
+  if not mobs then return end
+  local X, Y, Z, life, buckets, members = mobs.X, mobs.Y, mobs.Z, mobs.alive, mobs.buckets, mobs.members
+  local next_ = {}     -- lista vieja -> { sitio -> lista nueva }, para que las compartidas sigan juntas
+  for i = 1, N do
+    local px, py, pz, ks = PX[i], PY[i], PZ[i], PK[i]
+    local bx, by = floor(px / BUCKET), floor(py / BUCKET)
+    local best, bd
+    for gx = bx - 1, bx + 1 do
+      for gy = by - 1, by + 1 do
+        local b = buckets[(gx + 2048) * 4096 + gy + 2048]
+        if b then
+          for k = 1, #b do
+            local j = b[k]
+            if not ks[j] then
+              local g = members[j]
+              local l = life[j]
+              if g then
+                l = 0
+                for q = 1, #g do l = l + life[g[q]] end
+              end
+              if l > 0.02 then
+                local d = (X[j] - px) ^ 2 + (Y[j] - py) ^ 2 + (Z[j] - pz) ^ 2
+                if not bd or d < bd then best, bd = j, d end
+              end
+            end
+          end
+        end
+      end
+    end
+    if best then
+      local t = next_[ks]
+      if not t then t = {}; next_[ks] = t end
+      local nk = t[best]
+      if not nk then
+        nk = {}
+        for q in pairs(ks) do nk[q] = true end
+        nk[best] = true
+        t[best] = nk
+      end
+      PK[i] = nk
+    end
+  end
+end
+M.MarkDeadAnon = markDeadAnon
+
 -- Registro (DungeonMapsDB.motorLog): lo que ve el motor cada medio segundo, para repetir el
 -- recorrido fuera del juego (tests/sim_motor.lua) y ver qué entrada falla. Una línea por lectura:
 --   t;anda;velocidad;subzona;fuera;x,y,grupo,dispersión;npc:c4c3,...   (c = 1 / 0 / - sin dato)
@@ -731,10 +881,15 @@ local function plateUnits()
   return list
 end
 
+-- barras que estaban a menos de NEAR en la lectura anterior: si una desaparece de golpe (no le
+-- da tiempo a irse a RANGE en medio segundo) es que ha muerto
+local prevNear = {}
+
 local function gather()
   local obs, seenGuid = {}, {}
   local raw = log and {}
-  local function look(unit)
+  local nowNear, anyAnon = {}, false
+  local function look(unit, plate)
     if not Call(UnitExists, unit) then
       -- existe pero no se puede leer: se apunta qué parte llega secreta, para el registro
       if raw and probe(UnitExists, unit) == "s" then raw[#raw + 1] = "?" .. unit .. "/e" .. probe(UnitGUID, unit) end
@@ -742,10 +897,16 @@ local function gather()
     end
     local guid = Call(UnitGUID, unit)
     local npc = npcOf(guid)
-    if not npc and raw and unit ~= "mouseover" and not Call(UnitIsPlayer, unit)
+    if not npc and plate and probe(UnitGUID, unit) == "s" and not Call(UnitIsPlayer, unit)
       and Call(UnitCanAttack, "player", unit) ~= false then
-      raw[#raw + 1] = "?" .. unit .. "/g" .. probe(UnitGUID, unit) .. "n" .. probe(UnitName, unit)
-        .. "d" .. probe(CheckInteractDistance, unit, 4)
+      -- un enemigo sin nombre (dentro de las mazmorras): cuenta, y si está cerca
+      local near = Call(CheckInteractDistance, unit, 4)
+      if near ~= nil then near = near and true or false end
+      obs[#obs + 1] = { 0, near }
+      anyAnon = true
+      if near then nowNear[unit] = true end
+      if raw then raw[#raw + 1] = "0:" .. bit(near) .. bit(Call(CheckInteractDistance, unit, 3)) end
+      return
     end
     if not npc or seenGuid[guid] then return end
     seenGuid[guid] = true
@@ -756,8 +917,18 @@ local function gather()
     obs[#obs + 1] = { npc, near }
     if raw then raw[#raw + 1] = npc .. ":" .. bit(near) .. bit(Call(CheckInteractDistance, unit, 3)) end
   end
-  for _, unit in ipairs(plateUnits()) do look(unit) end
+  for _, unit in ipairs(plateUnits()) do look(unit, true) end
   look("target"); look("focus"); look("mouseover")
+  -- muertes sin nombre: la barra que tenías al lado ya no está (o sigue, pero muerta)
+  local gone = 0
+  for unit in pairs(prevNear) do
+    if not nowNear[unit] and (not Call(UnitExists, unit) or Call(UnitIsDead, unit)) then gone = gone + 1 end
+  end
+  if gone > 0 and (anyAnon or next(prevNear)) then
+    for _ = 1, gone do markDeadAnon() end
+    if log then logLine(("D;%.1f;0x%d"):format(GetTime() - log.t0, gone)) end
+  end
+  prevNear = nowNear
   return obs, platesLive(), raw
 end
 
@@ -797,6 +968,7 @@ end
 local function tick(dt)
   if outdoors() then
     if not wasOut then wasOut = true end
+    prevNear = {}
     estX = nil
     status = T("motor_out")
     return
@@ -898,11 +1070,14 @@ function M.Start(id, fresh)
     buildNames(id, D)
     deadGuid = {}
     zoneUid = nil
+    for i = 1, N do PK[i] = NOKILL end
   end
   if fresh == nil then fresh = (GetTime() - lastEnter) < 15 and not enterWasReload end
   aliveQ = fresh and 1 or min(aliveQ, NOT_FRESH_ALIVE)
   mapID, curD, startedAt = id, D, GetTime()
+  readRange()
   trail = {}
+  prevNear = {}
   local sub = Call(GetSubZoneText) or ""
   -- registro: uno nuevo al entrar por la puerta o en otra instancia; si no, sigue el que había
   if ns.db then
@@ -912,7 +1087,7 @@ function M.Start(id, fresh)
       ns.db.motorLog = L
     end
     log = L
-    logLine(("S;%.1f;%d;%s"):format(GetTime() - L.t0, id, fresh and 1 or 0))
+    logLine(("S;%.1f;%d;%s;%g"):format(GetTime() - L.t0, id, fresh and 1 or 0, RANGE))
   end
   if not (fresh and seedEntries(D, sub)) then
     spreadAll(knownName[sub] and sub or nil)
