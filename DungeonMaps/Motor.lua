@@ -1,0 +1,897 @@
+-- Dungeon Maps · Motor de posición propio
+--
+-- Dentro de las mazmorras el juego ya no da distancias (C_Navigation.GetDistance no devuelve
+-- nada en la build 71309) ni rumbo. Este motor no se salta nada: calcula la posición por su
+-- cuenta con lo que el juego sí enseña a cualquiera, sobre el suelo real de cada instancia
+-- (Data\Motor.lua, sacado de las texturas y mallas de la build):
+--   · si andas o estás quieto, y a qué velocidad,
+--   · el nombre de la subzona en la que estás,
+--   · las barras de nombre de los enemigos: quién es (su número de criatura) y si está a menos
+--     de 28 yd o más lejos, y también quién NO sale y debería salir si estuvieras en un sitio.
+-- Es un filtro de partículas: cientos de hipótesis de dónde estás que caminan contigo por el
+-- suelo, chocan con las paredes y pierden peso cuando lo que ves no cuadra con ellas.
+
+local _, ns = ...
+local floor, sqrt, cos, sin, atan2, exp, abs, min, max, log, pi =
+  math.floor, math.sqrt, math.cos, math.sin, math.atan2, math.exp, math.abs, math.min, math.max, math.log, math.pi
+local random, byte, match = math.random, string.byte, string.match
+local Call = ns.Call
+local T = ns.T
+
+local M = {}
+ns.Motor = M
+
+-- Ajustes (los de la simulación con la que se validó: mediana 6-7 yd en Sima Ígnea y Minas)
+local N = 400              -- hipótesis
+local DT = 0.1             -- s por paso
+local OBS_EVERY = 0.5      -- s entre lecturas de las barras de nombre
+local RANGE = 45           -- yd a las que salen las barras de nombre (nameplateMaxDistance)
+local NEAR = 28            -- yd de CheckInteractDistance(unidad, 4)
+local STEP_Z = 2.5         -- desnivel máximo entre casillas vecinas al andar
+local FALL_Z = 40          -- al caer se puede bajar todo esto
+local SPEED = 7            -- yd/s si el juego no dice la velocidad (en combate es secreta)
+local TURN = 0.35          -- giro aleatorio de cada hipótesis (rad / raíz de s)
+local W_WALL = 0.05        -- peso que queda al chocar con una pared
+local W_AREA = 0.05        -- ... al estar en otra subzona
+local W_OBS = 0.05         -- ... si un enemigo que ves no puede estar a esa distancia
+local NEG_BASE = 0.35      -- ... por cada enemigo vivo que deberías ver y no ves
+local NEG_MAX = 4
+local NEG_MARGIN = 5
+local LOST = 1e-6         -- media de peso por debajo de la cual el motor se da por perdido
+local INJECT_TRIES = 10   -- intentos por hipótesis nueva
+local INJECT = 0.05        -- parte de hipótesis nuevas alrededor de lo que ves
+local TRAIL_W = 0.9        -- en marcha y sin nada a la vista: fuera de tu rastro pesa menos
+local CLUSTER2 = 12 * 12   -- radio del grupo más denso (yd²)
+local CANDIDATES = 40
+local FIX_SPREAD = 15      -- dispersión (yd) por debajo de la cual la posición se da por buena
+local TRAIL_SPREAD = 12
+local BUCKET = 48          -- yd por cubo de la rejilla de enemigos
+local NPC_BUCKET = 64      -- yd por cubo del índice de cada tipo (lo visto: hasta RANGE + paseo)
+local SMOOTH = 0.35        -- s: suavizado de lo que se dibuja
+local SMOOTH_DIR = 0.6     -- s: suavizado de la dirección de la marcha
+local SNAP2 = 30 * 30
+local CHUNK = 16           -- casillas por trozo de fila (para buscar el suelo sin recorrer la fila)
+
+-- dígitos en base 91: del 35 al 126 sin la barra (92)
+local V = {}
+do
+  local k = 0
+  for c = 35, 126 do
+    if c ~= 92 then V[c] = k; k = k + 1 end
+  end
+end
+local B = 91
+
+---------------------------------------------------------------------------
+-- Datos de la instancia (se descodifican al entrar y se sueltan al salir)
+---------------------------------------------------------------------------
+local map            -- { cell, zq, rows, RX, RN, RZ, RA, RS, RO, cum, total }
+local mobs           -- { X, Y, Z, D, NPC, alive, byNpc, buckets }
+local areaName = {}  -- área -> nombre de la subzona en el idioma del cliente (o false)
+local knownName = {} -- nombre de subzona -> true si es de esta instancia
+local mapID
+
+local function decodeFloor(D)
+  local m = { cell = D.cell or 2, zq = D.zq or 1, rows = {}, RX = {}, RN = {}, RZ = {}, RA = {}, RS = {}, RO = {}, cum = {} }
+  local RX, RN, RZ, RA, RS, RO, cum = m.RX, m.RN, m.RZ, m.RA, m.RS, m.RO, m.cum
+  local areas, ix0, iy0, z0 = D.areas, D.ix, D.iy, D.z
+  local r, total = 0, 0
+  for _, ch in ipairs(D.floor) do
+    local i, len = 1, #ch
+    while i <= len do
+      local a1, a2, a3 = byte(ch, i, i + 2)
+      local iy = iy0 + V[a1] * B + V[a2]
+      local nr = V[a3]
+      i = i + 3
+      local row = m.rows[iy]
+      if not row then row = {}; m.rows[iy] = row end   -- trozo de CHUNK casillas -> tiras que lo pisan
+      for _ = 1, nr do
+        local b1, b2, b3, b4, b5, b6 = byte(ch, i, i + 5)
+        local n = V[b6]
+        r = r + 1
+        RX[r] = ix0 + V[b1] * B + V[b2]
+        RZ[r] = z0 + V[b3] * B + V[b4]
+        RA[r] = areas[V[b5] + 1] or 0
+        RN[r] = n
+        RS[r] = ch
+        RO[r] = i + 6
+        total = total + n
+        cum[r] = total
+        for c = floor(RX[r] / CHUNK), floor((RX[r] + n - 1) / CHUNK) do
+          local t = row[c]
+          if not t then t = {}; row[c] = t end
+          t[#t + 1] = r
+        end
+        i = i + 6 + n
+      end
+    end
+  end
+  m.runs, m.total = r, total
+  m.RY = {}
+  for iy, row in pairs(m.rows) do
+    for _, t in pairs(row) do
+      for k = 1, #t do m.RY[t[k]] = iy end
+    end
+  end
+  return m
+end
+
+local function decodeMobs(D)
+  local s = D.mobs or ""
+  local X, Y, Z, SD, NPC, alive, byNpc, buckets = {}, {}, {}, {}, {}, {}, {}, {}
+  local spots = {}
+  local n = 0
+  for i = 1, #s - 9, 10 do
+    local d1, d2, d3, d4, d5, d6, d7, d8, d9, d10 = byte(s, i, i + 9)
+    n = n + 1
+    local npc = (V[d1] * B + V[d2]) * B + V[d3]
+    NPC[n] = npc
+    X[n] = D.mx + (V[d4] * B + V[d5]) / 2
+    Y[n] = D.my + (V[d6] * B + V[d7]) / 2
+    Z[n] = D.mz + (V[d8] * B + V[d9]) / 2
+    SD[n] = V[d10]
+    local l = byNpc[npc]
+    if not l then l = {}; byNpc[npc] = l end
+    l[#l + 1] = n
+    -- un mismo sitio con varias criaturas posibles (cMaNGOS elige una al aparecer): un grupo
+    local spot = s:sub(i + 3, i + 8)
+    local g = spots[spot]
+    if g then g[#g + 1] = n else spots[spot] = { n } end
+  end
+  -- en la rejilla de lo que no se ve va un enemigo por sitio: el primero del grupo, que lleva la
+  -- lista; cada uno del grupo empieza con 1/k de vida (entre todos, un enemigo)
+  local members, group, init = {}, {}, {}
+  for _, g in pairs(spots) do
+    local lead = g[1]
+    for _, j in ipairs(g) do
+      init[j] = 1 / #g
+      alive[j] = init[j]
+      if #g > 1 then group[j] = g end
+    end
+    if #g > 1 then members[lead] = g end
+    local key = (floor(X[lead] / BUCKET) + 2048) * 4096 + floor(Y[lead] / BUCKET) + 2048
+    local b = buckets[key]
+    if not b then b = {}; buckets[key] = b end
+    b[#b + 1] = lead
+  end
+  -- por tipo: en cubos de NPC_BUCKET (los que pasean mucho, aparte: se miran siempre)
+  local npcCells = {}
+  for npc, list in pairs(byNpc) do
+    local cells, wide = {}, {}
+    for _, j in ipairs(list) do
+      if SD[j] > NPC_BUCKET - RANGE - 3 then
+        wide[#wide + 1] = j
+      else
+        local key = (floor(X[j] / NPC_BUCKET) + 2048) * 4096 + floor(Y[j] / NPC_BUCKET) + 2048
+        local c = cells[key]
+        if not c then c = {}; cells[key] = c end
+        c[#c + 1] = j
+      end
+    end
+    npcCells[npc] = { cells = cells, wide = wide }
+  end
+  return { X = X, Y = Y, Z = Z, D = SD, NPC = NPC, alive = alive, init = init, group = group, members = members,
+    byNpc = byNpc, buckets = buckets, npcCells = npcCells, n = n }
+end
+
+-- nombres de subzona de la instancia (Data\Zones.lua) en el idioma del cliente
+local function buildNames(id, D)
+  areaName, knownName = {}, {}
+  local Z = ns.Zones and ns.Zones[id]
+  local loc = (GetLocale and GetLocale()) or "enUS"
+  if loc == "enGB" then loc = "enUS" end
+  for _, a in ipairs(D.areas or {}) do
+    local n = Z and Z.names and Z.names[a]
+    local name = n and ((n[2] and n[2][loc]) or (loc == "esMX" and n[2] and n[2].esES) or (loc == "enUS" and n[1]))
+    if name and name ~= "" then
+      areaName[a] = name
+      knownName[name] = true
+    else
+      areaName[a] = false
+    end
+  end
+end
+
+-- Suelo bajo (x, y) más cercano a la altura z, de z - abajo a z + arriba. Devuelve altura, área.
+local function floorAt(x, y, z, up, down)
+  local m = map
+  local c = m.cell
+  local row = m.rows[floor(y / c)]
+  if not row then return nil end
+  local ix = floor(x / c)
+  row = row[floor(ix / CHUNK)]
+  if not row then return nil end
+  local RX, RN, RZ, RS, RO, zq = m.RX, m.RN, m.RZ, m.RS, m.RO, m.zq
+  local bestH, bestA, bestD
+  for k = 1, #row do
+    local r = row[k]
+    local o = ix - RX[r]
+    if o >= 0 and o < RN[r] then
+      local h = RZ[r] + V[byte(RS[r], RO[r] + o)] * zq
+      local d = h - z
+      if d <= up and d >= -down then
+        if d < 0 then d = -d end
+        if not bestD or d < bestD then bestH, bestA, bestD = h, m.RA[r], d end
+      end
+    end
+  end
+  return bestH, bestA
+end
+M.FloorAt = function(x, y, z, up, down)
+  if not map then return nil end
+  return floorAt(x, y, z, up or STEP_Z, down or STEP_Z)
+end
+
+---------------------------------------------------------------------------
+-- Hipótesis
+---------------------------------------------------------------------------
+local PX, PY, PZ, PH, PW, PA = {}, {}, {}, {}, {}, {}
+local estX, estY, estZ, spread, share
+local trail = {}
+local deadGuid = {}       -- GUID de los que ya se contaron muertos
+local zoneUid             -- copia de la mazmorra (de los GUID): en otra copia, todos vivos otra vez
+local lastSub = ""
+
+local function gauss()
+  local u = random()
+  if u < 1e-12 then u = 1e-12 end
+  return sqrt(-2 * log(u)) * cos(2 * pi * random())
+end
+
+-- una casilla de suelo al azar (todas, o solo las de la subzona que se llama así)
+local function randomCell(name)
+  local m = map
+  if m.total == 0 then return nil end
+  for _ = 1, 400 do
+    local t = random() * m.total
+    local lo, hi = 1, m.runs
+    while lo < hi do
+      local mid = floor((lo + hi) / 2)
+      if m.cum[mid] < t then lo = mid + 1 else hi = mid end
+    end
+    local r = lo
+    if not name or areaName[m.RA[r]] == name then
+      local o = random(0, m.RN[r] - 1)
+      local x = (m.RX[r] + o + random()) * m.cell
+      local y = (m.RY[r] + random()) * m.cell
+      local z = m.RZ[r] + V[byte(m.RS[r], m.RO[r] + o)] * m.zq
+      return x, y, z, m.RA[r]
+    end
+  end
+  return nil
+end
+
+local function spreadAll(name)
+  for i = 1, N do
+    local x, y, z, a = randomCell(name)
+    if not x then x, y, z, a = randomCell(nil) end
+    if not x then return false end
+    PX[i], PY[i], PZ[i], PA[i], PH[i], PW[i] = x, y, z, a, random() * 2 * pi, 1
+  end
+  return true
+end
+
+-- todas las hipótesis alrededor de uno o varios centros { x, y, z, x, y, z, ... }
+local DZ = { 0, -4, 4, -8, 8 }
+local function seedAround(c, sigma)
+  local k = floor(#c / 3)
+  local n, tries = 0, 0
+  while n < N and tries < N * 20 do
+    tries = tries + 1
+    local e = random(0, k - 1) * 3
+    local px, py = c[e + 1] + gauss() * sigma, c[e + 2] + gauss() * sigma
+    local h, a
+    for q = 1, #DZ do
+      h, a = floorAt(px, py, c[e + 3] + DZ[q], STEP_Z, STEP_Z)
+      if h then break end
+    end
+    if h then
+      n = n + 1
+      PX[n], PY[n], PZ[n], PA[n], PH[n], PW[n] = px, py, h, a, random() * 2 * pi, 1
+    end
+  end
+  if n == 0 then return spreadAll(nil) end
+  for i = n + 1, N do   -- relleno con copias si el suelo cercano es poco
+    local j = random(1, n)
+    PX[i], PY[i], PZ[i], PA[i], PH[i], PW[i] = PX[j], PY[j], PZ[j], PA[j], random() * 2 * pi, 1
+  end
+  return true
+end
+
+-- a la llegada: las puertas de la instancia (las de tu subzona, si el juego la nombra)
+local function seedEntries(D, sub)
+  local e = D.entry
+  if not e or #e < 3 then return false end
+  if sub and knownName[sub] and #e > 3 then
+    local pick = {}
+    for q = 1, #e - 2, 3 do
+      local _, a = floorAt(e[q], e[q + 1], e[q + 2], 4, 4)
+      if areaName[a] == sub then pick[#pick + 1] = e[q]; pick[#pick + 1] = e[q + 1]; pick[#pick + 1] = e[q + 2] end
+    end
+    if #pick > 0 then e = pick end
+  end
+  return seedAround(e, 4)
+end
+
+local function resample(tot)
+  local step = tot / N
+  local u = random() * step
+  local c, i = PW[1], 1
+  local nx, ny, nz, nh, na = {}, {}, {}, {}, {}
+  for k = 1, N do
+    while u > c and i < N do
+      i = i + 1
+      c = c + PW[i]
+    end
+    nx[k], ny[k], nz[k], na[k] = PX[i], PY[i], PZ[i], PA[i]
+    nh[k] = PH[i] + gauss() * 0.05
+    u = u + step
+  end
+  PX, PY, PZ, PH, PA = nx, ny, nz, nh, na
+  for k = 1, N do PW[k] = 1 end
+end
+
+-- el grupo más denso (radio 12 yd), no la media: con varias hipótesis la media cae en la pared
+local function estimate()
+  local tot = 0
+  for i = 1, N do tot = tot + PW[i] end
+  if tot <= 0 then return end
+  local best, bw = 1, -1
+  for _ = 1, CANDIDATES do
+    local c = random(1, N)
+    local cx, cy, w = PX[c], PY[c], 0
+    for i = 1, N do
+      local dx, dy = PX[i] - cx, PY[i] - cy
+      if dx * dx + dy * dy < CLUSTER2 then w = w + PW[i] end
+    end
+    if w > bw then best, bw = c, w end
+  end
+  local cx, cy = PX[best], PY[best]
+  local sx, sy, sz, sw = 0, 0, 0, 0
+  for i = 1, N do
+    local dx, dy = PX[i] - cx, PY[i] - cy
+    if dx * dx + dy * dy < CLUSTER2 then
+      local w = PW[i]
+      sx, sy, sz, sw = sx + PX[i] * w, sy + PY[i] * w, sz + PZ[i] * w, sw + w
+    end
+  end
+  estX, estY, estZ = sx / sw, sy / sw, sz / sw
+  local acc = 0
+  for i = 1, N do
+    local dx, dy = PX[i] - estX, PY[i] - estY
+    acc = acc + dx * dx + dy * dy
+  end
+  spread = sqrt(acc / N)
+  share = bw / tot
+end
+
+local function trailKey(cx, cy) return (cx + 8192) * 16384 + cy + 8192 end
+
+local function markTrail(x, y)
+  local cx, cy = floor(x / 2), floor(y / 2)
+  for dx = -2, 2 do
+    for dy = -2, 2 do trail[trailKey(cx + dx, cy + dy)] = true end
+  end
+end
+
+-- Cuánto cuadra estar en (px, py, pz) con lo que se ve: 1 si todo cuadra, menos por cada
+-- enemigo visto que no puede estar a esa distancia y por cada vivo que debería verse y no se ve
+local function fits(j, px, py, pz, near)
+  local X, Y, Z = mobs.X, mobs.Y, mobs.Z
+  local dx, dy, dz = X[j] - px, Y[j] - py, Z[j] - pz
+  local d = sqrt(dx * dx + dy * dy + dz * dz)
+  local tol = mobs.D[j] + 3
+  if near == nil then return d <= RANGE + tol end
+  if near then return d <= NEAR + tol end
+  return d <= RANGE + tol and d >= NEAR - tol
+end
+
+-- obs agrupado: { {npc, cerca, cuántos}, ... } (ver group)
+local function likelihood(px, py, pz, groups, seen, plates)
+  local f = 1
+  local bx, by = floor(px / NPC_BUCKET), floor(py / NPC_BUCKET)
+  for g = 1, #groups do
+    local o = groups[g]
+    local idx = mobs.npcCells[o[1]]
+    if idx then
+      local near, ok = o[2], false
+      local wide = idx.wide
+      for k = 1, #wide do
+        if fits(wide[k], px, py, pz, near) then ok = true; break end
+      end
+      if not ok then
+        local cells = idx.cells
+        for gx = bx - 1, bx + 1 do
+          for gy = by - 1, by + 1 do
+            local c = cells[(gx + 2048) * 4096 + gy + 2048]
+            if c then
+              for k = 1, #c do
+                if fits(c[k], px, py, pz, near) then ok = true; break end
+              end
+            end
+            if ok then break end
+          end
+          if ok then break end
+        end
+      end
+      if not ok then f = f * W_OBS ^ o[3] end
+    end
+  end
+  if plates then
+    local X, Y, Z, SD = mobs.X, mobs.Y, mobs.Z, mobs.D
+    local alive, NPC, buckets, members = mobs.alive, mobs.NPC, mobs.buckets, mobs.members
+    bx, by = floor(px / BUCKET), floor(py / BUCKET)
+    local expect
+    local missGroups = 0
+    for gx = bx - 1, bx + 1 do
+      for gy = by - 1, by + 1 do
+        local b = buckets[(gx + 2048) * 4096 + gy + 2048]
+        if b then
+          for k = 1, #b do
+            local j = b[k]
+            local g = members[j]
+            local life = alive[j]
+            if g then
+              life = 0
+              for q = 1, #g do life = life + alive[g[q]] end
+            end
+            if life > 0.02 then
+              local r = RANGE - SD[j] - NEG_MARGIN
+              local dx, dy, dz = X[j] - px, Y[j] - py, Z[j] - pz
+              if dx * dx + dy * dy + dz * dz <= r * r then
+                if g then
+                  -- un sitio de varias criaturas posibles: falta si no se ve ninguna de ellas
+                  local any = false
+                  for q = 1, #g do
+                    if seen[NPC[g[q]]] then any = true; break end
+                  end
+                  if not any then missGroups = missGroups + life end
+                else
+                  expect = expect or {}
+                  local id = NPC[j]
+                  expect[id] = (expect[id] or 0) + life
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+    if expect then
+      -- por cada tipo de enemigo, los que faltan (hasta NEG_MAX)
+      for id, c in pairs(expect) do
+        local m = c - (seen[id] or 0)
+        if m > 0 then f = f * NEG_BASE ^ min(m, NEG_MAX) end
+      end
+    end
+    if missGroups > 0 then f = f * NEG_BASE ^ min(missGroups, NEG_MAX) end
+  end
+  return f
+end
+
+---------------------------------------------------------------------------
+-- Un paso del filtro
+--   moving, speed: si andas y a cuánto (yd/s)
+--   sub: texto de la subzona ("" si no hay)
+--   obs: nil si este paso no se miró; si no, lista de { npc, cerca } (cerca: true / false / nil)
+--   plates: true si las barras de nombre de enemigos están a la vista (para lo que NO se ve)
+--   falling: si estás cayendo
+---------------------------------------------------------------------------
+local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
+  if moving and speed > 0 then
+    local turn = TURN * sqrt(dt)
+    local down = falling and FALL_Z or STEP_Z
+    for i = 1, N do
+      local h = PH[i] + gauss() * turn
+      if random() < 0.1 * dt then h = random() * 2 * pi end
+      local d = speed * dt * (1 + gauss() * 0.05)
+      local nx, ny = PX[i] + cos(h) * d, PY[i] + sin(h) * d
+      local z, a = floorAt(nx, ny, PZ[i], STEP_Z, down)
+      if z then
+        PX[i], PY[i], PZ[i], PA[i], PH[i] = nx, ny, z, a, h
+      else
+        PW[i] = PW[i] * W_WALL           -- contra una pared: este rumbo no era; prueba otro
+        PH[i] = random() * 2 * pi
+      end
+    end
+  end
+  -- subzona: solo si el juego da un nombre que es de esta instancia
+  if sub and knownName[sub] then
+    for i = 1, N do
+      local n = areaName[PA[i]]
+      if n and n ~= sub then PW[i] = PW[i] * W_AREA end
+    end
+  end
+  -- sin nada a la vista: lo más probable es que vuelvas por donde ya pasaste
+  if moving and quiet and next(trail) then
+    for i = 1, N do
+      if not trail[trailKey(floor(PX[i] / 2), floor(PY[i] / 2))] then PW[i] = PW[i] * TRAIL_W end
+    end
+  end
+  if obs and mobs then
+    local seen, groups, gi = {}, {}, {}
+    for _, o in ipairs(obs) do
+      seen[o[1]] = (seen[o[1]] or 0) + 1
+      local key = o[1] .. (o[2] == nil and "?" or o[2] and "<" or ">")
+      local g = gi[key]
+      if g then g[3] = g[3] + 1 else g = { o[1], o[2], 1 }; gi[key] = g; groups[#groups + 1] = g end
+    end
+    -- hipótesis casi en el mismo sitio (misma casilla de 2 yd y altura) comparten la cuenta
+    local memo = {}
+    for i = 1, N do
+      local key = ((floor(PX[i] / 2) + 8192) * 16384 + floor(PY[i] / 2) + 8192) * 128 + floor(PZ[i] / 3) % 128
+      local l = memo[key]
+      if not l then
+        l = likelihood(PX[i], PY[i], PZ[i], groups, seen, plates)
+        memo[key] = l
+      end
+      PW[i] = PW[i] * l
+    end
+    -- recolocarse: unas pocas hipótesis nuevas alrededor de donde aparece lo que ves, que
+    -- cuadren con TODO lo que ves (si no, en mazmorras con cien enemigos iguales se iría a otro)
+    local usable = {}
+    for _, o in ipairs(obs) do
+      if mobs.byNpc[o[1]] then usable[#usable + 1] = o end
+    end
+    if #usable > 0 then
+      local X, Y, Z = mobs.X, mobs.Y, mobs.Z
+      local wmean = 0
+      for i = 1, N do wmean = wmean + PW[i] end
+      wmean = max(wmean / N, 1e-3)
+      for _ = 1, floor(N * INJECT) do
+        for _ = 1, INJECT_TRIES do
+          local o = usable[random(1, #usable)]
+          local list = mobs.byNpc[o[1]]
+          local j = list[random(1, #list)]
+          local r = (o[2] == nil and random() * RANGE) or (o[2] and random() * NEAR) or (NEAR + random() * (RANGE - NEAR))
+          local ang = random() * 2 * pi
+          local nx, ny = X[j] + cos(ang) * r, Y[j] + sin(ang) * r
+          local h, a
+          for q = 1, #DZ do
+            h, a = floorAt(nx, ny, Z[j] + DZ[q], STEP_Z, STEP_Z)
+            if h then break end
+          end
+          if h and not (sub and knownName[sub] and areaName[a] and areaName[a] ~= sub)
+            and random() < likelihood(nx, ny, h, groups, seen, plates) then
+            local k = random(1, N)
+            PX[k], PY[k], PZ[k], PA[k], PH[k], PW[k] = nx, ny, h, a, random() * 2 * pi, wmean
+            break
+          end
+        end
+      end
+    end
+  end
+  local tot, tot2 = 0, 0
+  for i = 1, N do
+    local w = PW[i]
+    tot, tot2 = tot + w, tot2 + w * w
+  end
+  -- los pesos llegan con media 1: si en este paso todas las hipótesis han caído a casi nada,
+  -- ninguna cuadra con lo que se ve y se empieza de nuevo por la subzona
+  if tot < N * LOST then
+    spreadAll(knownName[sub] and sub or nil)
+    return
+  end
+  if tot * tot / tot2 < N * 0.5 then
+    resample(tot)
+  else
+    local k = N / tot
+    for i = 1, N do PW[i] = PW[i] * k end
+  end
+end
+
+---------------------------------------------------------------------------
+-- Lo que se ve en el juego
+---------------------------------------------------------------------------
+local function npcOf(guid)
+  if type(guid) ~= "string" then return nil end
+  local kind, id = match(guid, "^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+  if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
+  return nil
+end
+M.NpcOf = npcOf
+
+local function cvarOn(name)
+  local v
+  if C_CVar and C_CVar.GetCVar then v = Call(C_CVar.GetCVar, name) elseif GetCVar then v = Call(GetCVar, name) end
+  return v == "1"
+end
+
+-- ¿salen las barras de nombre de todos los enemigos cercanos? (si no, lo que no se ve no dice nada)
+local function platesLive()
+  if not cvarOn("nameplateShowEnemies") then return false end
+  if cvarOn("nameplateShowAll") then return true end
+  return Call(UnitAffectingCombat, "player") and true or false
+end
+M.PlatesLive = platesLive
+
+-- Un enemigo de ese tipo ha muerto (y lo tenías cerca). No se sabe cuál de sus sitios era:
+-- cada hipótesis vota por el más cercano a ella, con su peso, y a cada sitio se le quita esa
+-- parte de vida. Así una estimación mala no da por muerto al que sigue vivo delante de ti.
+local function newCopy(guid)
+  local z = type(guid) == "string" and match(guid, "^%a+%-%d+%-%d+%-%d+%-(%d+)%-")
+  if not z or z == zoneUid or not mobs then return end
+  if zoneUid then
+    for j = 1, mobs.n do mobs.alive[j] = mobs.init[j] end
+    deadGuid = {}
+  end
+  zoneUid = z
+end
+
+local function markDead(guid, npc)
+  newCopy(guid)
+  if not mobs or deadGuid[guid] then return end
+  local list = mobs.byNpc[npc]
+  if not list then return end
+  deadGuid[guid] = true
+  local X, Y, Z, life, group = mobs.X, mobs.Y, mobs.Z, mobs.alive, mobs.group
+  local vote, tot = {}, 0
+  for i = 1, N do
+    local px, py, pz = PX[i], PY[i], PZ[i]
+    local best, bd
+    for k = 1, #list do
+      local j = list[k]
+      if life[j] > 0.02 then
+        local d = (X[j] - px) ^ 2 + (Y[j] - py) ^ 2 + (Z[j] - pz) ^ 2
+        if not bd or d < bd then best, bd = j, d end
+      end
+    end
+    if best then
+      vote[best] = (vote[best] or 0) + PW[i]
+      tot = tot + PW[i]
+    end
+  end
+  if tot <= 0 then return end
+  for j, v in pairs(vote) do
+    local g = group[j]
+    if g then   -- en un sitio de varias criaturas posibles muere el sitio entero
+      for q = 1, #g do life[g[q]] = max(0, life[g[q]] - v / tot / #g) end
+    else
+      life[j] = max(0, life[j] - v / tot)
+    end
+  end
+end
+M.MarkDead = markDead
+
+local function gather()
+  local obs, seenGuid = {}, {}
+  local function look(unit)
+    if not Call(UnitExists, unit) then return end
+    local guid = Call(UnitGUID, unit)
+    local npc = npcOf(guid)
+    if not npc or seenGuid[guid] then return end
+    seenGuid[guid] = true
+    newCopy(guid)
+    if Call(UnitIsDead, unit) then markDead(guid, npc); return end
+    local near = Call(CheckInteractDistance, unit, 4)
+    if near ~= nil then near = near and true or false end
+    obs[#obs + 1] = { npc, near }
+  end
+  for i = 1, 40 do look("nameplate" .. i) end
+  look("target"); look("focus"); look("mouseover")
+  return obs, platesLive()
+end
+
+---------------------------------------------------------------------------
+-- Bucle
+---------------------------------------------------------------------------
+local running = false
+local moving = false
+local acc, obsAcc = 0, 0
+local status = ""
+local dispX, dispY, dispT, dirX, dirY, heading
+local lastSpeed = 0
+local lastEnter, enterWasReload = 0, true
+local startedAt, curD = -100, nil
+local hintPlates = false
+local wasOut = false
+local lastSeenN = 0
+local lastError
+
+local function readSpeed()
+  local v = Call(GetUnitSpeed, "player")
+  if type(v) == "number" then return v, true end
+  return moving and SPEED or 0, false
+end
+
+-- ¿al aire libre? El suelo del motor es el de las salas cerradas: fuera (la cala de las Minas,
+-- las calles de Stratholme...) no sabe dónde estás, y al volver dentro empieza por la subzona.
+local function outdoors()
+  local o = Call(IsOutdoors)
+  if o ~= nil then return o and true or false end
+  local i = Call(IsIndoors)
+  if i ~= nil then return not i end
+  return false
+end
+
+local function tick(dt)
+  if outdoors() then
+    if not wasOut then wasOut = true end
+    estX = nil
+    status = T("motor_out")
+    return
+  elseif wasOut then
+    wasOut = false
+    local sub = Call(GetSubZoneText) or ""
+    spreadAll(knownName[sub] and sub or nil)
+    trail = {}
+  end
+  local speed, known = readSpeed()
+  local isMoving = known and speed > 0.1 or (not known and moving)
+  if not known and isMoving then speed = SPEED end
+  lastSpeed = isMoving and speed or 0
+  local sub = Call(GetSubZoneText) or ""
+  lastSub = sub
+  obsAcc = obsAcc + dt
+  local obs, plates
+  if obsAcc >= OBS_EVERY then
+    obsAcc = 0
+    obs, plates = gather()
+    lastSeenN = #obs
+    hintPlates = not cvarOn("nameplateShowEnemies")
+  end
+  stepFilter(dt, isMoving, lastSpeed, sub, obs, plates, Call(IsFalling) and true or false, lastSeenN == 0)
+  if obs then
+    estimate()
+    if spread and spread < TRAIL_SPREAD then markTrail(estX, estY) end
+  end
+end
+
+local driver = CreateFrame("Frame")
+driver:Hide()
+driver:SetScript("OnUpdate", function(_, elapsed)
+  if not running then return end
+  acc = acc + (elapsed or 0)
+  if acc < DT then return end
+  local dt = min(acc, 0.5)
+  acc = 0
+  local ok, err = pcall(tick, dt)
+  if not ok then
+    lastError = err
+    if ns.db and ns.db.debug then ns.Print("motor: %s", tostring(err)) end
+  end
+end)
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_STARTED_MOVING")
+events:RegisterEvent("PLAYER_STOPPED_MOVING")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
+pcall(events.RegisterEvent, events, "COMBAT_LOG_EVENT_UNFILTERED")
+events:SetScript("OnEvent", function(_, event, a1, a2)
+  if event == "PLAYER_STARTED_MOVING" then moving = true
+  elseif event == "PLAYER_STOPPED_MOVING" then moving = false
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    lastEnter = GetTime()
+    enterWasReload = (a1 or a2) and true or false   -- al conectar o recargar no estás en la entrada
+    -- el localizador pudo arrancar el motor un instante antes de este evento: a la llegada
+    if running and not enterWasReload and lastEnter - startedAt < 2 and curD and curD.entry then
+      seedEntries(curD, Call(GetSubZoneText) or "")
+      trail = {}
+      estimate()
+    end
+  elseif event == "COMBAT_LOG_EVENT_UNFILTERED" and running then
+    local ok, _, sub, _, _, _, _, _, guid = pcall(CombatLogGetCurrentEventInfo)
+    if ok and not ns.IsSecret(sub) and not ns.IsSecret(guid) and (sub == "UNIT_DIED" or sub == "PARTY_KILL") then
+      local npc = npcOf(guid)
+      if npc then markDead(guid, npc) end
+    end
+  end
+end)
+
+---------------------------------------------------------------------------
+-- API (mismas devoluciones que ns.Locator.Get)
+---------------------------------------------------------------------------
+function M.Has(id) return ns.MotorData and ns.MotorData[id] and true or false end
+
+-- fresh: acabas de entrar por la puerta (empieza en la llegada); si no, en toda la subzona
+function M.Start(id, fresh)
+  local D = ns.MotorData and ns.MotorData[id]
+  if not D then return false end
+  if running and mapID == id then return true end
+  if mapID ~= id or not map then
+    map = decodeFloor(D)
+    mobs = decodeMobs(D)
+    buildNames(id, D)
+    deadGuid = {}
+    zoneUid = nil
+  end
+  mapID, curD, startedAt = id, D, GetTime()
+  trail = {}
+  if fresh == nil then fresh = (GetTime() - lastEnter) < 15 and not enterWasReload end
+  local sub = Call(GetSubZoneText) or ""
+  if not (fresh and seedEntries(D, sub)) then
+    spreadAll(knownName[sub] and sub or nil)
+  end
+  estX, estY, estZ, spread, share = nil, nil, nil, nil, nil
+  estimate()
+  dispX, dispY, dispT, dirX, dirY, heading = nil, nil, nil, 0, 0, nil
+  acc, obsAcc = 0, OBS_EVERY
+  wasOut, lastSeenN = false, 0
+  running = true
+  status = T("motor_calc")
+  driver:Show()
+  return true
+end
+
+function M.Stop()
+  running = false
+  driver:Hide()
+end
+
+-- deja el mapa descodificado de otra instancia (al salir de la mazmorra)
+function M.Release()
+  M.Stop()
+  map, mobs, mapID = nil, nil, nil
+end
+
+function M.IsRunning() return running end
+
+-- una posición buena de otra fuente (el localizador por distancias): todas las hipótesis allí
+function M.Anchor(x, y, z, sigma)
+  if not map or not running or wasOut or outdoors() then return end
+  if estX and spread and spread < 2 * (sigma or 5) + 10 and (estX - x) ^ 2 + (estY - y) ^ 2 < (2 * (sigma or 5) + 10) ^ 2 then return end
+  seedAround({ x, y, z or estZ or 0 }, max(sigma or 5, 3))
+  estimate()
+end
+
+function M.Get()
+  if not running or not estX then return nil end
+  local now = GetTime()
+  local fixed = spread < FIX_SPREAD and (share or 0) > 0.5
+  local m = (ns.Locator and ns.Locator.SmoothFactor and ns.Locator.SmoothFactor()) or 1
+  local gap = dispT and min(now - dispT, 0.5) or 0
+  if dispX and gap <= 0 then
+    -- otra lectura en el mismo fotograma (minimapa, mapa, atlas...): lo mismo, sin tocar nada
+  elseif not dispX or (estX - dispX) ^ 2 + (estY - dispY) ^ 2 > SNAP2 then
+    dispX, dispY = estX, estY
+  else
+    local k = 1 - exp(-gap / (SMOOTH * m))
+    local ox, oy = dispX, dispY
+    dispX, dispY = dispX + (estX - dispX) * k, dispY + (estY - dispY) * k
+    local kd = 1 - exp(-gap / SMOOTH_DIR)
+    dirX = dirX + ((dispX - ox) / gap - dirX) * kd
+    dirY = dirY + ((dispY - oy) / gap - dirY) * kd
+  end
+  dispT = now
+  -- rumbo: el del juego si lo da; si no, hacia donde avanza la posición (pantalla -> mundo)
+  local facing = Call(GetPlayerFacing)
+  if facing then
+    heading = facing
+  elseif lastSpeed > 0 and dirX * dirX + dirY * dirY > 1 then
+    heading = atan2(-dirX, -dirY)
+  end
+  if wasOut then status = T("motor_out")
+  elseif hintPlates then status = T("motor_plates")
+  elseif fixed then status = T("motor_fixed", floor(spread + 0.5))
+  else status = T("motor_calc") end
+  return dispX, dispY, estZ, heading, spread, fixed, lastSpeed
+end
+
+function M.Status() return status end
+
+function M.Debug()
+  local alive, n = 0, 0
+  if mobs then
+    for j = 1, mobs.n do
+      n = n + 1
+      alive = alive + mobs.alive[j]
+    end
+  end
+  return ("motor: mapa %s · %d tiras · enemigos %.0f/%d vivos · dispersión %.1f · grupo %.0f %% · subzona %q"):format(
+    tostring(mapID), map and map.runs or 0, alive, n, spread or -1, (share or 0) * 100, lastSub or "")
+end
+
+-- Para las pruebas: un paso con lo que se quiera y acceso a las hipótesis
+M._Step = function(dt, moving_, speed, sub, obs, plates, falling)
+  stepFilter(dt, moving_, speed, sub, obs, plates, falling, not obs or #obs == 0)
+  if obs then
+    estimate()
+    if spread and spread < TRAIL_SPREAD then markTrail(estX, estY) end
+  end
+end
+M._Estimate = function() return estX, estY, estZ, spread, share end
+M._Mobs = function() return mobs end
+M._Map = function() return map end
+M._Driver = function() return driver end
+M._Events = function() return events end
+M._LastError = function() return lastError end

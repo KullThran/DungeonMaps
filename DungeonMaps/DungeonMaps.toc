@@ -22,6 +22,7 @@
 
 Data\Maps.lua
 Data\Zones.lua
+Data\Motor.lua
 Data\Previews.lua
 Data\LoadScreens.lua
 Data\Anchors.lua
@@ -38,6 +39,7 @@ Data\TierSets.lua
 Data\ForeverArt.lua
 Locales.lua
 Util.lua
+Motor.lua
 Locator.lua
 Allies.lua
 BossModel.lua

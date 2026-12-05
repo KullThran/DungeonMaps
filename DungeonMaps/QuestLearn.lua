@@ -69,7 +69,8 @@ local function here()
   local id = ns.CurrentInstance()
   if id then
     local x, y, z, _, sigma, fixed = ns.Locator.Get()
-    if fixed and x and not (sigma and sigma > 15) then return { i = { r1(x), r1(y), r1(z or 0) } }, id end
+    local motor = ns.Locator.UsingMotor and ns.Locator.UsingMotor()
+    if fixed and x and not motor and not (sigma and sigma > 15) then return { i = { r1(x), r1(y), r1(z or 0) } }, id end
     return {}, id
   end
   local ui = C_Map and Call(C_Map.GetBestMapForUnit, "player")

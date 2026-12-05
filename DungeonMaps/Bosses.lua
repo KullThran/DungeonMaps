@@ -314,6 +314,8 @@ local function onEncounterStart(enc, name)
   if not (id and enc) or hasSpot(id, enc) then return end
   local x, y, z, _, sigma, fixed = ns.Locator.Get()
   if not fixed or (sigma and sigma > 15) then return end
+  -- la posición del motor propio puede estar segura y equivocada: no enseña sitios (se comparten)
+  if ns.Locator.UsingMotor and ns.Locator.UsingMotor() then return end
   name = type(name) == "string" and name or ("#" .. enc)
   local display = bossDisplay()
   store(id, enc, x, y, z, name, display)

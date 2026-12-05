@@ -62,6 +62,9 @@ local saved
 local heading
 local moving = false
 local roomsMap               -- salas de la instancia actual (para ajustar la altura)
+local lastGoodAt             -- última medida aceptada (GetTime)
+local lastAnchorAt = 0       -- última vez que se pasó una posición buena al motor propio
+local anchorsOff = false     -- sin distancias en este cliente: solo el motor propio
 local continentScore = {}    -- éxitos - fallos por continente de las anclas
 
 local driver = CreateFrame("Frame")
@@ -379,6 +382,7 @@ local function step(now)
   predict(now)
   if not moving and not Call(IsFalling) then zeroVelocity() end
   if update(current, raw) then
+    lastGoodAt = now
     if current.good == 0 then continentScore[current.c] = (continentScore[current.c] or 0) + 1 end
     current.good, current.miss = current.good + 1, 0
     snapHeight()
@@ -446,9 +450,21 @@ function L.Available()
 end
 
 function L.Start(id, map)
-  if not L.Available() or not map then return false end
+  if not map then return false end
   if running and mapID == id then return true end
   if running then L.Stop() end
+  local Mo = ns.Motor
+  local motorOn = Mo and Mo.Start(id)
+  if not L.Available() then
+    -- sin distancias: solo el motor propio (si esta instancia tiene sus datos)
+    if not motorOn then return false end
+    anchorsOff = true
+    running, mapID, P, updates, lastGoodAt = true, id, nil, 0, nil
+    status, paused = T("motor_calc"), false
+    return true
+  end
+  anchorsOff = false
+  lastGoodAt, lastAnchorAt = nil, 0
   local b = map.bounds
   local cx, cy = ns.ScreenToWorld((b[1] + b[3]) / 2, (b[2] + b[4]) / 2)
   local spread = max(b[3] - b[1], b[4] - b[2]) / 2 + 50
@@ -474,7 +490,9 @@ function L.Stop()
   if not running then return end
   running, mapID = false, nil
   holding = false
+  if ns.Motor then ns.Motor.Stop() end
   driver:Hide()
+  if anchorsOff then anchorsOff = false; status = T("stopped"); return end
   restoreTracking(saved)
   saved = nil
   setMarkerHidden(false)
@@ -490,14 +508,31 @@ function L.SmoothFactor()
 end
 
 -- Devuelve x, y (pantalla, yardas), z, rumbo (rad, 0 = norte, antihorario), sigma, fiable
+-- ¿manda el motor propio? Cuando las distancias no han dado nada en unos segundos (dentro de
+-- las mazmorras el juego ya no las da) y la instancia tiene sus datos.
+local function motorRules()
+  local Mo = ns.Motor
+  if not (Mo and Mo.IsRunning()) then return false end
+  return anchorsOff or not lastGoodAt or GetTime() - lastGoodAt > 5
+end
+L.UsingMotor = motorRules
+
 function L.Get()
-  if not running or not P or updates == 0 then return nil end
+  if not running then return nil end
+  if motorRules() then return ns.Motor.Get() end
+  if not P or updates == 0 then return nil end
   local now = GetTime()
   local dt = lastPredict and min(now - lastPredict, 0.5) or 0
   local X, Y = s[1] + s[4] * dt, s[2] + s[5] * dt
   local sig = sigmaH()
   local speed = sqrt(s[4] * s[4] + s[5] * s[5])
   local fixed = updates >= MIN_UPDATES and sig <= FIX_SIGMA
+  -- una posición buena por distancias recoloca al motor propio (por si luego dejan de llegar)
+  if fixed and ns.Motor and ns.Motor.IsRunning() and now - lastAnchorAt > 2 then
+    lastAnchorAt = now
+    local ax, ay = ns.WorldToScreen(s[1], s[2])
+    ns.Motor.Anchor(ax, ay, s[3], sig)
+  end
   if paused then -- conserva el aviso de pausa
   elseif fixed then status = T("precision", math.floor(sig + 0.5))
   elseif updates > 0 then status = T("refining") end
@@ -546,11 +581,16 @@ function L.Get()
   return dispX, dispY, s[3], dispH, sig, fixed, speed
 end
 
-function L.Status() return status end
+function L.Status()
+  if running and motorRules() then return ns.Motor.Status() end
+  return status
+end
 
 function L.Debug()
   local alive = 0
   for _, a in ipairs(active) do if not a.dead then alive = alive + 1 end end
-  return T("debug_line",
+  local line = T("debug_line",
     alive, #active, #pool, updates, rejects, P and sigmaH() or -1)
+  if ns.Motor and ns.Motor.IsRunning() then line = line .. "\n" .. ns.Motor.Debug() end
+  return line
 end
