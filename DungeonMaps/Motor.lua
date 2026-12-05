@@ -177,17 +177,17 @@ local function decodeMobs(D)
   -- nivel y élite de cada sitio (lo único que el juego deja ver de un enemigo sin nombre)
   local kind = {}
   local ks = D.kinds or ""
-  for i = 1, #ks - 5, 6 do
-    local d1, d2, d3, d4, d5, d6 = byte(ks, i, i + 5)
-    kind[(V[d1] * B + V[d2]) * B + V[d3]] = { V[d4], V[d5], V[d6] }
+  for i = 1, #ks - 6, 7 do
+    local d1, d2, d3, d4, d5, d6, d7 = byte(ks, i, i + 6)
+    kind[(V[d1] * B + V[d2]) * B + V[d3]] = { V[d4], V[d5], V[d6], V[d7] }
   end
-  local LO, HI, EL = {}, {}, {}
+  local LO, HI, EL, MA = {}, {}, {}, {}
   for j = 1, n do
     local k = kind[NPC[j]]
-    if k then LO[j], HI[j], EL[j] = k[1], k[2], k[3] end
+    if k then LO[j], HI[j], EL[j], MA[j] = k[1], k[2], k[3], k[4] end
   end
   return { X = X, Y = Y, Z = Z, D = SD, NPC = NPC, alive = alive, init = init, group = group, members = members,
-    byNpc = byNpc, buckets = buckets, npcCells = npcCells, n = n, LO = LO, HI = HI, EL = EL }
+    byNpc = byNpc, buckets = buckets, npcCells = npcCells, n = n, LO = LO, HI = HI, EL = EL, MA = MA }
 end
 
 -- nombres de subzona de la instancia (Data\Zones.lua) en el idioma del cliente
@@ -417,19 +417,26 @@ end
 -- secretos), pero deja ver cuántas barras de nombre hay y cuántas están a menos de NEAR. En cada
 -- hipótesis se cuentan los sitios de enemigos vivos que tendrías que ver seguro y los que podrías
 -- ver como mucho; lo que ves tiene que caber entre los dos.
--- ¿puede ser el enemigo del sitio j uno de ese nivel y élite? (nil: no se sabe; nivel -1: calavera)
-local function fitsKind(j, lvl, el)
+-- El tipo de energía (UnitPowerType) solo cuenta después de ver los dos (maná y otro) en esta
+-- mazmorra: si el juego da el mismo a todos, no dice nada y no se usa.
+local powerSeen = {}
+local function powerOn() return powerSeen[0] and powerSeen[1] end
+
+-- ¿puede ser el enemigo del sitio j uno de ese nivel, élite y energía? (nil: no se sabe;
+-- nivel -1: calavera; ma: 1 maná, 0 otra)
+local function fitsKind(j, lvl, el, ma)
   local lo = mobs.LO[j]
   if not lo then return true end
   if lvl and lvl > 0 and (lvl < lo - 1 or lvl > mobs.HI[j] + 1) then return false end
   if el ~= nil and mobs.EL[j] ~= el then return false end
+  if ma ~= nil and mobs.MA[j] ~= ma and powerOn() then return false end
   return true
 end
-local function spotFits(j, lvl, el)
+local function spotFits(j, lvl, el, ma)
   local g = mobs.members[j]
-  if not g then return fitsKind(j, lvl, el) end
+  if not g then return fitsKind(j, lvl, el, ma) end
   for q = 1, #g do
-    if fitsKind(g[q], lvl, el) then return true end
+    if fitsKind(g[q], lvl, el, ma) then return true end
   end
   return false
 end
@@ -464,7 +471,7 @@ local function anonLikelihood(px, py, pz, anon, plates, killed)
               local covered = false
               for q = 1, nk do
                 local kq = kinds[q]
-                if spotFits(j, kq[1], kq[2]) then canK[q] = canK[q] + 1; covered = true end
+                if spotFits(j, kq[1], kq[2], kq[4]) then canK[q] = canK[q] + 1; covered = true end
               end
               r = NEAR + sd + 3
               if d2 <= r * r then nearCan = nearCan + 1 end
@@ -672,11 +679,11 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       for _, o in ipairs(obs) do
         anon.n = anon.n + 1
         if o[2] then anon.near = anon.near + 1 end
-        if o[3] or o[4] ~= nil then
-          local key = tostring(o[3]) .. ":" .. tostring(o[4])
+        if o[3] or o[4] ~= nil or o[5] ~= nil then
+          local key = tostring(o[3]) .. ":" .. tostring(o[4]) .. ":" .. tostring(o[5])
           local kq = byKind[key]
           if kq then kq[3] = kq[3] + 1
-          else kq = { o[3], o[4], 1 }; byKind[key] = kq; anon.kinds[#anon.kinds + 1] = kq end
+          else kq = { o[3], o[4], 1, o[5] }; byKind[key] = kq; anon.kinds[#anon.kinds + 1] = kq end
         end
       end
     end
@@ -713,7 +720,7 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       local o = obs[random(1, #obs)]
       anyList = {}
       for j = 1, mobs.n do
-        if mobs.alive[j] > 0.02 and fitsKind(j, o[3], o[4]) then anyList[#anyList + 1] = j end
+        if mobs.alive[j] > 0.02 and fitsKind(j, o[3], o[4], o[5]) then anyList[#anyList + 1] = j end
       end
       if #anyList > 0 then usable[1] = { 0, o[2] } else anyList = nil end
     end
@@ -852,7 +859,7 @@ M.MarkDead = markDead
 
 -- Un enemigo sin nombre ha muerto a tu lado: lo mismo, pero vale el sitio vivo más cercano de
 -- cualquier tipo.
-local function markDeadAnon(lvl, el)
+local function markDeadAnon(lvl, el, ma)
   if not mobs then return end
   local X, Y, Z, life, buckets, members = mobs.X, mobs.Y, mobs.Z, mobs.alive, mobs.buckets, mobs.members
   local next_ = {}     -- lista vieja -> { sitio -> lista nueva }, para que las compartidas sigan juntas
@@ -866,7 +873,7 @@ local function markDeadAnon(lvl, el)
         if b then
           for k = 1, #b do
             local j = b[k]
-            if not ks[j] and spotFits(j, lvl, el) then
+            if not ks[j] and spotFits(j, lvl, el, ma) then
               local g = members[j]
               local l = life[j]
               if g then
@@ -960,12 +967,18 @@ local function gather()
       if type(cls) == "string" then
         el = (cls == "elite" or cls == "rareelite" or cls == "worldboss") and 1 or 0
       end
-      obs[#obs + 1] = { 0, near, lvl, el }
+      local pt = Call(UnitPowerType, unit)
+      local ma
+      if type(pt) == "number" then
+        ma = pt == 0 and 1 or 0
+        powerSeen[ma] = true
+      end
+      obs[#obs + 1] = { 0, near, lvl, el, ma }
       anyAnon = true
-      if near then nowNear[unit] = { lvl, el } end
+      if near then nowNear[unit] = { lvl, el, ma } end
       if raw then
         raw[#raw + 1] = "0:" .. bit(near) .. bit(Call(CheckInteractDistance, unit, 3)) .. "L" .. tostring(lvl or "-")
-          .. (el == 1 and "e" or el == 0 and "n" or "-")
+          .. (el == 1 and "e" or el == 0 and "n" or "-") .. "P" .. tostring(type(pt) == "number" and pt or "-")
       end
       return
     end
@@ -985,7 +998,7 @@ local function gather()
   for unit, k in pairs(prevNear) do
     if not nowNear[unit] and (not Call(UnitExists, unit) or Call(UnitIsDead, unit)) then
       gone = gone + 1
-      markDeadAnon(k[1], k[2])
+      markDeadAnon(k[1], k[2], k[3])
     end
   end
   if gone > 0 then
@@ -1137,6 +1150,7 @@ function M.Start(id, fresh)
   end
   if fresh == nil then fresh = (GetTime() - lastEnter) < 15 and not enterWasReload end
   aliveQ = fresh and 1 or min(aliveQ, NOT_FRESH_ALIVE)
+  if mapID ~= id then powerSeen = {} end
   mapID, curD, startedAt = id, D, GetTime()
   readRange()
   trail = {}
