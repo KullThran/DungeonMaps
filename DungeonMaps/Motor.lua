@@ -149,6 +149,8 @@ local function decodeMobs(D)
   -- en la rejilla de lo que no se ve va un enemigo por sitio: el primero del grupo, que lleva la
   -- lista; cada uno del grupo empieza con 1/k de vida (entre todos, un enemigo)
   local members, group, init = {}, {}, {}
+  local PATH, patrolLeads = {}, {}
+  for j, p in pairs(D.patrols or {}) do PATH[j] = p end
   for _, g in pairs(spots) do
     local lead = g[1]
     for _, j in ipairs(g) do
@@ -157,17 +159,25 @@ local function decodeMobs(D)
       if #g > 1 then group[j] = g end
     end
     if #g > 1 then members[lead] = g end
-    local key = (floor(X[lead] / BUCKET) + 2048) * 4096 + floor(Y[lead] / BUCKET) + 2048
-    local b = buckets[key]
-    if not b then b = {}; buckets[key] = b end
-    b[#b + 1] = lead
+    local path
+    for _, j in ipairs(g) do path = path or PATH[j] end
+    if path then
+      -- los que patrullan van aparte, con su ruta: se miran siempre
+      PATH[lead] = path
+      patrolLeads[#patrolLeads + 1] = lead
+    else
+      local key = (floor(X[lead] / BUCKET) + 2048) * 4096 + floor(Y[lead] / BUCKET) + 2048
+      local b = buckets[key]
+      if not b then b = {}; buckets[key] = b end
+      b[#b + 1] = lead
+    end
   end
   -- por tipo: en cubos de NPC_BUCKET (los que pasean mucho, aparte: se miran siempre)
   local npcCells = {}
   for npc, list in pairs(byNpc) do
     local cells, wide = {}, {}
     for _, j in ipairs(list) do
-      if SD[j] > NPC_BUCKET - RANGE - 3 then
+      if SD[j] > NPC_BUCKET - RANGE - 3 or PATH[j] then
         wide[#wide + 1] = j
       else
         local key = (floor(X[j] / NPC_BUCKET) + 2048) * 4096 + floor(Y[j] / NPC_BUCKET) + 2048
@@ -191,7 +201,8 @@ local function decodeMobs(D)
     if k then LO[j], HI[j], EL[j], MA[j] = k[1], k[2], k[3], k[4] end
   end
   return { X = X, Y = Y, Z = Z, D = SD, NPC = NPC, alive = alive, init = init, group = group, members = members,
-    byNpc = byNpc, buckets = buckets, npcCells = npcCells, n = n, LO = LO, HI = HI, EL = EL, MA = MA }
+    byNpc = byNpc, buckets = buckets, npcCells = npcCells, n = n, LO = LO, HI = HI, EL = EL, MA = MA,
+    PATH = PATH, patrolLeads = patrolLeads }
 end
 
 -- nombres de subzona de la instancia (Data\Zones.lua) en el idioma del cliente
@@ -421,11 +432,32 @@ end
 
 -- Cuánto cuadra estar en (px, py, pz) con lo que se ve: 1 si todo cuadra, menos por cada
 -- enemigo visto que no puede estar a esa distancia y por cada vivo que debería verse y no se ve
+-- distancia² de (px, py, pz) a la ruta de patrulla { x, y, z, ... } (tramos rectos)
+local function pathDist2(path, px, py, pz)
+  local best = math.huge
+  for k = 1, #path - 5, 3 do
+    local ax, ay, az, bx, by, bz = path[k], path[k + 1], path[k + 2], path[k + 3], path[k + 4], path[k + 5]
+    local vx, vy = bx - ax, by - ay
+    local l2 = vx * vx + vy * vy
+    local t = l2 > 0 and ((px - ax) * vx + (py - ay) * vy) / l2 or 0
+    if t < 0 then t = 0 elseif t > 1 then t = 1 end
+    local dx, dy, dz = ax + vx * t - px, ay + vy * t - py, az + (bz - az) * t - pz
+    local d = dx * dx + dy * dy + dz * dz
+    if d < best then best = d end
+  end
+  return best
+end
+
 local function fits(j, px, py, pz, near)
-  local X, Y, Z = mobs.X, mobs.Y, mobs.Z
-  local dx, dy, dz = X[j] - px, Y[j] - py, Z[j] - pz
-  local d = sqrt(dx * dx + dy * dy + dz * dz)
-  local tol = mobs.D[j] + 3
+  local d, tol
+  local path = mobs.PATH[j]
+  if path then
+    d, tol = sqrt(pathDist2(path, px, py, pz)), 3       -- patrulla: en cualquier punto de su ruta
+    if near == false then return d <= RANGE + tol end
+  else
+    local dx, dy, dz = mobs.X[j] - px, mobs.Y[j] - py, mobs.Z[j] - pz
+    d, tol = sqrt(dx * dx + dy * dy + dz * dz), mobs.D[j] + 3
+  end
   if near == nil then return d <= RANGE + tol end
   if near then return d <= NEAR + tol end
   return d <= RANGE + tol and d >= NEAR - tol
@@ -506,6 +538,30 @@ local function anonLikelihood(px, py, pz, anon, plates, killed)
             end
           end
         end
+      end
+    end
+  end
+  -- los que patrullan: pueden estar a la vista si su ruta pasa cerca (nunca 'seguro')
+  local PATH, plist = mobs.PATH, mobs.patrolLeads
+  for k = 1, #plist do
+    local j = plist[k]
+    local g = members[j]
+    local life = alive[j]
+    if g then
+      life = 0
+      for q = 1, #g do life = life + alive[g[q]] end
+    end
+    if life > 0.02 and not killed[j] then
+      local d2 = pathDist2(PATH[j], px, py, pz)
+      local r = RANGE + 3
+      if d2 <= r * r then
+        can = can + 1
+        for q = 1, nk do
+          local kq = kinds[q]
+          if spotFits(j, kq[1], kq[2], kq[4]) then canK[q] = canK[q] + 1 end
+        end
+        r = NEAR + 3
+        if d2 <= r * r then nearCan = nearCan + 1 end
       end
     end
   end
@@ -915,6 +971,14 @@ local function markDeadAnon(lvl, el, ma)
         end
       end
     end
+    local plist = mobs.patrolLeads
+    for q = 1, #plist do
+      local j = plist[q]
+      if not ks[j] and life[j] > 0.02 and spotFits(j, lvl, el, ma) then
+        local d = pathDist2(mobs.PATH[j], px, py, pz)
+        if not bd or d < bd then best, bd = j, d end
+      end
+    end
     if best then
       local t = next_[ks]
       if not t then t = {}; next_[ks] = t end
@@ -1148,11 +1212,66 @@ events:SetScript("OnEvent", function(_, event, a1, a2)
       trail = {}
       estimate()
     end
-  elseif event == "ENCOUNTER_START" and running and log then
+  elseif event == "ENCOUNTER_START" and running then
     local enc = tonumber(ns.Plain(a1))
-    if enc then logLine(("E;%.1f;%d"):format(GetTime() - log.t0, enc)) end
+    if enc then
+      local hit = M.AnchorBoss(enc)
+      if log then logLine(("E;%.1f;%d;%s"):format(GetTime() - log.t0, enc, hit and 1 or 0)) end
+    end
   end
 end)
+
+-- Empieza un jefe (ENCOUNTER_START dice cuál): estás a unas yardas de su sitio o de su ruta
+-- (Data/Bosses.lua). Las hipótesis lejos pierden peso y buena parte pasa a su alrededor.
+local BOSS_SIGMA = 25      -- yd: a cuánto del jefe se suele empezar
+local BOSS_SEED = 0.4      -- parte de las hipótesis que se ponen a su alrededor
+function M.AnchorBoss(enc)
+  local data = ns.BossData and mapID and ns.BossData[mapID]
+  if not (data and data.bosses and map) then return false end
+  local pts = {}
+  for _, b in ipairs(data.bosses) do
+    if b[1] == enc then
+      for _, p in ipairs(b[5] or {}) do pts[#pts + 1] = p end
+      local path = b[6]
+      if type(path) == "table" then
+        for k = 1, #path - 2, 3 do pts[#pts + 1] = { path[k], path[k + 1], path[k + 2] } end
+      end
+    end
+  end
+  if #pts == 0 then return false end
+  local s2 = 2 * BOSS_SIGMA * BOSS_SIGMA
+  for i = 1, N do
+    local bd
+    for q = 1, #pts do
+      local p = pts[q]
+      local d = (PX[i] - p[1]) ^ 2 + (PY[i] - p[2]) ^ 2
+      if not bd or d < bd then bd = d end
+    end
+    PW[i] = PW[i] * max(0.02, exp(-bd / s2))
+  end
+  local tot = 0
+  for i = 1, N do tot = tot + PW[i] end
+  local mean = tot / N
+  for _ = 1, floor(N * BOSS_SEED) do
+    for _ = 1, 10 do
+      local p = pts[random(1, #pts)]
+      local px, py = p[1] + gauss() * BOSS_SIGMA * 0.6, p[2] + gauss() * BOSS_SIGMA * 0.6
+      local h, a
+      for q = 1, #DZ do
+        h, a = floorAt(px, py, p[3] + DZ[q], STEP_Z, STEP_Z)
+        if h then break end
+      end
+      if h then
+        local k = random(1, N)
+        PX[k], PY[k], PZ[k], PA[k], PH[k], PW[k] = px, py, h, a, random() * 2 * pi, mean
+        PK[k] = PK[random(1, N)]
+        break
+      end
+    end
+  end
+  estimate()
+  return true
+end
 
 ---------------------------------------------------------------------------
 -- API (mismas devoluciones que ns.Locator.Get)
