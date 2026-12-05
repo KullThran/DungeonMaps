@@ -37,6 +37,10 @@ local W_OBS = 0.05         -- ... si un enemigo que ves no puede estar a esa dis
 local NEG_BASE = 0.35      -- ... por cada enemigo vivo que deberías ver y no ves
 local NEG_MAX = 4
 local NEG_MARGIN = 5
+local ALIVE_SHARE = 0.5    -- con el motor así de seguro se mira qué parte de los enemigos sigue en pie
+local ALIVE_RATE = 0.1     -- ... y se va ajustando a ese paso
+local ALIVE_MIN = 0.2
+local NOT_FRESH_ALIVE = 0.6 -- sin entrar por la puerta (un /reload dentro) no se sabe cuántos quedan
 local LOST = 1e-6         -- media de peso por debajo de la cual el motor se da por perdido
 local INJECT_TRIES = 10   -- intentos por hipótesis nueva
 local INJECT = 0.05        -- parte de hipótesis nuevas alrededor de lo que ves
@@ -229,6 +233,7 @@ local PX, PY, PZ, PH, PW, PA = {}, {}, {}, {}, {}, {}
 local estX, estY, estZ, spread, share
 local core = 0            -- radio (yd) del grupo más denso
 local trail = {}
+local aliveQ = 1           -- parte de los enemigos que sigue en pie (los muertos sin contar)
 local deadGuid = {}       -- GUID de los que ya se contaron muertos
 local zoneUid             -- copia de la mazmorra (de los GUID): en otra copia, todos vivos otra vez
 local lastSub = ""
@@ -447,11 +452,11 @@ local function likelihood(px, py, pz, groups, seen, plates)
                   for q = 1, #g do
                     if seen[NPC[g[q]]] then any = true; break end
                   end
-                  if not any then missGroups = missGroups + life end
+                  if not any then missGroups = missGroups + life * aliveQ end
                 else
                   expect = expect or {}
                   local id = NPC[j]
-                  expect[id] = (expect[id] or 0) + life
+                  expect[id] = (expect[id] or 0) + life * aliveQ
                 end
               end
             end
@@ -469,6 +474,41 @@ local function likelihood(px, py, pz, groups, seen, plates)
     if missGroups > 0 then f = f * NEG_BASE ^ min(missGroups, NEG_MAX) end
   end
   return f
+end
+
+-- Los que murieron antes de que el motor los contara (otro grupo, un /reload a medias): en el
+-- sitio que el motor da por bueno se cuentan los enemigos que tendrías que ver y los que ves de
+-- verdad; esa parte (aliveQ) rebaja lo que pesa cada uno que falta. Si no, castigaría siempre el
+-- sitio bueno, porque ahí 'falta' gente.
+local function learnAlive(obs)
+  if not mobs or not estX or (share or 0) < ALIVE_SHARE then return end
+  local X, Y, Z, SD, alive, buckets, members = mobs.X, mobs.Y, mobs.Z, mobs.D, mobs.alive, mobs.buckets,
+    mobs.members
+  local want = 0
+  local bx, by = floor(estX / BUCKET), floor(estY / BUCKET)
+  for gx = bx - 1, bx + 1 do
+    for gy = by - 1, by + 1 do
+      local b = buckets[(gx + 2048) * 4096 + gy + 2048]
+      if b then
+        for k = 1, #b do
+          local j = b[k]
+          local r = RANGE - SD[j] - NEG_MARGIN - core
+          local dx, dy, dz = X[j] - estX, Y[j] - estY, Z[j] - (estZ or Z[j])
+          if r > 0 and dx * dx + dy * dy + dz * dz <= r * r then
+            local g = members[j]
+            if g then
+              for q = 1, #g do want = want + alive[g[q]] end
+            else
+              want = want + alive[j]
+            end
+          end
+        end
+      end
+    end
+  end
+  if want < 1 then return end
+  local q = min(1, (#obs + 0.5) / (want + 0.5))
+  aliveQ = max(ALIVE_MIN, aliveQ + ALIVE_RATE * (q - aliveQ))
 end
 
 ---------------------------------------------------------------------------
@@ -616,6 +656,7 @@ local function newCopy(guid)
   if zoneUid then
     for j = 1, mobs.n do mobs.alive[j] = mobs.init[j] end
     deadGuid = {}
+    aliveQ = 1
   end
   zoneUid = z
 end
@@ -669,13 +710,43 @@ local function logLine(line)
 end
 local function bit(v) return v == nil and "-" or (v and "1" or "0") end
 
+-- ¿qué devuelve el juego de verdad? (s = secreto, x = error, - = nada, 1 = dato)
+local function probe(fn, ...)
+  if type(fn) ~= "function" then return "x" end
+  local ok, v = pcall(fn, ...)
+  if not ok then return "x" end
+  if ns.IsSecret(v) then return "s" end
+  return v == nil and "-" or "1"
+end
+
+local function plateUnits()
+  local list = {}
+  if C_NamePlate and C_NamePlate.GetNamePlates then
+    for _, p in ipairs(Call(C_NamePlate.GetNamePlates) or {}) do
+      local ok, unit = pcall(function() return p.namePlateUnitToken or (p.UnitFrame and p.UnitFrame.unit) end)
+      if ok and type(unit) == "string" and not ns.IsSecret(unit) then list[#list + 1] = unit end
+    end
+  end
+  if #list == 0 then for i = 1, 40 do list[#list + 1] = "nameplate" .. i end end
+  return list
+end
+
 local function gather()
   local obs, seenGuid = {}, {}
   local raw = log and {}
   local function look(unit)
-    if not Call(UnitExists, unit) then return end
+    if not Call(UnitExists, unit) then
+      -- existe pero no se puede leer: se apunta qué parte llega secreta, para el registro
+      if raw and probe(UnitExists, unit) == "s" then raw[#raw + 1] = "?" .. unit .. "/e" .. probe(UnitGUID, unit) end
+      return
+    end
     local guid = Call(UnitGUID, unit)
     local npc = npcOf(guid)
+    if not npc and raw and unit ~= "mouseover" and not Call(UnitIsPlayer, unit)
+      and Call(UnitCanAttack, "player", unit) ~= false then
+      raw[#raw + 1] = "?" .. unit .. "/g" .. probe(UnitGUID, unit) .. "n" .. probe(UnitName, unit)
+        .. "d" .. probe(CheckInteractDistance, unit, 4)
+    end
     if not npc or seenGuid[guid] then return end
     seenGuid[guid] = true
     newCopy(guid)
@@ -685,7 +756,7 @@ local function gather()
     obs[#obs + 1] = { npc, near }
     if raw then raw[#raw + 1] = npc .. ":" .. bit(near) .. bit(Call(CheckInteractDistance, unit, 3)) end
   end
-  for i = 1, 40 do look("nameplate" .. i) end
+  for _, unit in ipairs(plateUnits()) do look(unit) end
   look("target"); look("focus"); look("mouseover")
   return obs, platesLive(), raw
 end
@@ -752,6 +823,7 @@ local function tick(dt)
   stepFilter(dt, isMoving, lastSpeed, sub, obs, plates, Call(IsFalling) and true or false, lastSeenN == 0)
   if obs then
     estimate()
+    if plates then learnAlive(obs) end
     if spread and spread < TRAIL_SPREAD then markTrail(estX, estY) end
     if log then
       local sp = Call(GetUnitSpeed, "player")
@@ -827,9 +899,10 @@ function M.Start(id, fresh)
     deadGuid = {}
     zoneUid = nil
   end
+  if fresh == nil then fresh = (GetTime() - lastEnter) < 15 and not enterWasReload end
+  aliveQ = fresh and 1 or min(aliveQ, NOT_FRESH_ALIVE)
   mapID, curD, startedAt = id, D, GetTime()
   trail = {}
-  if fresh == nil then fresh = (GetTime() - lastEnter) < 15 and not enterWasReload end
   local sub = Call(GetSubZoneText) or ""
   -- registro: uno nuevo al entrar por la puerta o en otra instancia; si no, sigue el que había
   if ns.db then
@@ -931,6 +1004,7 @@ M._Step = function(dt, moving_, speed, sub, obs, plates, falling)
   stepFilter(dt, moving_, speed, sub, obs, plates, falling, not obs or #obs == 0)
   if obs then
     estimate()
+    if plates then learnAlive(obs) end
     if spread and spread < TRAIL_SPREAD then markTrail(estX, estY) end
   end
 end
