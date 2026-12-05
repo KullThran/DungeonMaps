@@ -48,6 +48,10 @@ local TRAIL_W = 0.9        -- en marcha y sin nada a la vista: fuera de tu rastr
 local CLUSTER2 = 12 * 12   -- radio del grupo más denso (yd²)
 local CANDIDATES = 40
 local FIX_SHARE = 0.5      -- parte del peso en el grupo más denso para dar la posición por buena
+local FIX_RIVAL = 0.15     -- ... si el segundo sitio más probable (a más de 30 yd) no pasa de esto
+local FIX_STABLE = 3       -- ... y lleva estos segundos sin saltar más de 20 yd
+local RIVAL2 = 30 * 30
+local JUMP2 = 20 * 20
 local TRAIL_SPREAD = 12
 local BUCKET = 48          -- yd por cubo de la rejilla de enemigos
 local NPC_BUCKET = 64      -- yd por cubo del índice de cada tipo (lo visto: hasta RANGE + paseo)
@@ -250,6 +254,8 @@ local PK = {}
 for i = 1, N do PK[i] = NOKILL end
 local estX, estY, estZ, spread, share
 local core = 0            -- radio (yd) del grupo más denso
+local rival = 0           -- peso del segundo sitio más probable
+local stableSince = 0
 local trail = {}
 local aliveQ = 1           -- parte de los enemigos que sigue en pie (los muertos sin contar)
 local deadGuid = {}       -- GUID de los que ya se contaron muertos
@@ -362,16 +368,26 @@ local function estimate()
   for i = 1, N do tot = tot + PW[i] end
   if tot <= 0 then return end
   local best, bw = 1, -1
-  for _ = 1, CANDIDATES do
+  local cand, candW = {}, {}
+  for q = 1, CANDIDATES do
     local c = random(1, N)
     local cx, cy, w = PX[c], PY[c], 0
     for i = 1, N do
       local dx, dy = PX[i] - cx, PY[i] - cy
       if dx * dx + dy * dy < CLUSTER2 then w = w + PW[i] end
     end
+    cand[q], candW[q] = c, w
     if w > bw then best, bw = c, w end
   end
   local cx, cy = PX[best], PY[best]
+  -- el segundo sitio más probable, lejos del primero: si pesa, el motor duda entre los dos
+  local w2 = 0
+  for q = 1, CANDIDATES do
+    local c = cand[q]
+    if candW[q] > w2 and (PX[c] - cx) ^ 2 + (PY[c] - cy) ^ 2 > RIVAL2 then w2 = candW[q] end
+  end
+  rival = w2 / tot
+  local ox, oy = estX, estY
   local sx, sy, sz, sw, s2 = 0, 0, 0, 0, 0
   for i = 1, N do
     local dx, dy = PX[i] - cx, PY[i] - cy
@@ -389,6 +405,9 @@ local function estimate()
   end
   spread = sqrt(acc / N)
   share = bw / tot
+  -- desde cuándo no salta: una posición que acaba de saltar de sitio aún no es buena
+  local now = GetTime()
+  if not ox or (estX - ox) ^ 2 + (estY - oy) ^ 2 > JUMP2 then stableSince = now end
 end
 
 local function trailKey(cx, cy) return (cx + 8192) * 16384 + cy + 8192 end
@@ -473,6 +492,8 @@ local function anonLikelihood(px, py, pz, anon, plates, killed)
                 local kq = kinds[q]
                 if spotFits(j, kq[1], kq[2], kq[4]) then canK[q] = canK[q] + 1; covered = true end
               end
+              -- un enemigo de cualquier clase que te persigue puede venir de aquí
+              if not covered and anon.chase > 0 and nk == 0 then covered = true end
               r = NEAR + sd + 3
               if d2 <= r * r then nearCan = nearCan + 1 end
               r = RANGE - sd - NEG_MARGIN
@@ -489,7 +510,8 @@ local function anonLikelihood(px, py, pz, anon, plates, killed)
     end
   end
   local f = 1
-  if anon.n > can then f = f * W_OBS ^ (anon.n - can) end
+  local free = anon.n - anon.chase
+  if free > can then f = f * W_OBS ^ (free - can) end
   if anon.near > nearCan then f = f * W_OBS ^ (anon.near - nearCan) end
   for q = 1, nk do
     local c = kinds[q][3]
@@ -498,7 +520,7 @@ local function anonLikelihood(px, py, pz, anon, plates, killed)
   if plates then
     local m = max(sure - anon.n, uncovered)
     if m > 0 then f = f * NEG_BASE ^ min(m, NEG_MAX) end
-    m = nearSure - anon.near
+    m = nearSure - anon.near - anon.chase
     if m > 0 then f = f * NEG_BASE ^ min(m, NEG_MAX) end
   end
   return f
@@ -674,16 +696,20 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
     end
     if anon then
       -- por nivel y élite: { nivel, élite, cuántos }
+      -- los que están en combate (te persiguen) no están en su sitio: cuentan para tapar huecos,
+      -- pero no se buscan alrededor de la hipótesis
       local byKind = {}
-      anon.kinds = {}
+      anon.kinds, anon.chase = {}, 0
       for _, o in ipairs(obs) do
         anon.n = anon.n + 1
-        if o[2] then anon.near = anon.near + 1 end
+        if o[6] then anon.chase = anon.chase + 1
+        elseif o[2] then anon.near = anon.near + 1 end
         if o[3] or o[4] ~= nil or o[5] ~= nil then
           local key = tostring(o[3]) .. ":" .. tostring(o[4]) .. ":" .. tostring(o[5])
           local kq = byKind[key]
-          if kq then kq[3] = kq[3] + 1
-          else kq = { o[3], o[4], 1, o[5] }; byKind[key] = kq; anon.kinds[#anon.kinds + 1] = kq end
+          if not kq then kq = { o[3], o[4], 0, o[5], 0 }; byKind[key] = kq; anon.kinds[#anon.kinds + 1] = kq end
+          kq[5] = kq[5] + 1
+          if not o[6] then kq[3] = kq[3] + 1 end
         end
       end
     end
@@ -943,6 +969,7 @@ end
 -- barras que estaban a menos de NEAR en la lectura anterior: si una desaparece de golpe (no le
 -- da tiempo a irse a RANGE en medio segundo) es que ha muerto
 local prevNear = {}
+local wasFighting = false
 
 local function gather()
   local obs, seenGuid = {}, {}
@@ -973,12 +1000,14 @@ local function gather()
         ma = pt == 0 and 1 or 0
         powerSeen[ma] = true
       end
-      obs[#obs + 1] = { 0, near, lvl, el, ma }
+      local fight = Call(UnitAffectingCombat, unit) == true
+      obs[#obs + 1] = { 0, near, lvl, el, ma, fight or nil }
       anyAnon = true
       if near then nowNear[unit] = { lvl, el, ma } end
       if raw then
         raw[#raw + 1] = "0:" .. bit(near) .. bit(Call(CheckInteractDistance, unit, 3)) .. "L" .. tostring(lvl or "-")
           .. (el == 1 and "e" or el == 0 and "n" or "-") .. "P" .. tostring(type(pt) == "number" and pt or "-")
+          .. (fight and "c" or "")
       end
       return
     end
@@ -994,7 +1023,11 @@ local function gather()
   for _, unit in ipairs(plateUnits()) do look(unit, true) end
   look("target"); look("focus"); look("mouseover")
   -- muertes sin nombre: la barra que tenías al lado ya no está (o sigue, pero muerta)
+  -- solo en combate: fuera de él una barra que se va no es un muerto (uno que se mueve, una puerta)
+  local fighting = Call(UnitAffectingCombat, "player") and true or false
   local gone = 0
+  if not (fighting or wasFighting) then prevNear = {} end
+  wasFighting = fighting
   for unit, k in pairs(prevNear) do
     if not nowNear[unit] and (not Call(UnitExists, unit) or Call(UnitIsDead, unit)) then
       gone = gone + 1
@@ -1206,7 +1239,7 @@ function M.Get()
   local now = GetTime()
   -- buena si el grupo más denso reúne más de la mitad del peso (en la simulación: el 83 % del
   -- tiempo, con 10 yd de mediana); el error que se da mezcla su radio con lo que queda fuera
-  local fixed = (share or 0) > FIX_SHARE
+  local fixed = (share or 0) > FIX_SHARE and rival < FIX_RIVAL and now - stableSince >= FIX_STABLE
   local sigma = sqrt(core * core + (1 - (share or 0)) * spread * spread)
   local m = (ns.Locator and ns.Locator.SmoothFactor and ns.Locator.SmoothFactor()) or 1
   local gap = dispT and min(now - dispT, 0.5) or 0
