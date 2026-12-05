@@ -174,8 +174,20 @@ local function decodeMobs(D)
     end
     npcCells[npc] = { cells = cells, wide = wide }
   end
+  -- nivel y élite de cada sitio (lo único que el juego deja ver de un enemigo sin nombre)
+  local kind = {}
+  local ks = D.kinds or ""
+  for i = 1, #ks - 5, 6 do
+    local d1, d2, d3, d4, d5, d6 = byte(ks, i, i + 5)
+    kind[(V[d1] * B + V[d2]) * B + V[d3]] = { V[d4], V[d5], V[d6] }
+  end
+  local LO, HI, EL = {}, {}, {}
+  for j = 1, n do
+    local k = kind[NPC[j]]
+    if k then LO[j], HI[j], EL[j] = k[1], k[2], k[3] end
+  end
   return { X = X, Y = Y, Z = Z, D = SD, NPC = NPC, alive = alive, init = init, group = group, members = members,
-    byNpc = byNpc, buckets = buckets, npcCells = npcCells, n = n }
+    byNpc = byNpc, buckets = buckets, npcCells = npcCells, n = n, LO = LO, HI = HI, EL = EL }
 end
 
 -- nombres de subzona de la instancia (Data\Zones.lua) en el idioma del cliente
@@ -405,10 +417,30 @@ end
 -- secretos), pero deja ver cuántas barras de nombre hay y cuántas están a menos de NEAR. En cada
 -- hipótesis se cuentan los sitios de enemigos vivos que tendrías que ver seguro y los que podrías
 -- ver como mucho; lo que ves tiene que caber entre los dos.
+-- ¿puede ser el enemigo del sitio j uno de ese nivel y élite? (nil: no se sabe; nivel -1: calavera)
+local function fitsKind(j, lvl, el)
+  local lo = mobs.LO[j]
+  if not lo then return true end
+  if lvl and lvl > 0 and (lvl < lo - 1 or lvl > mobs.HI[j] + 1) then return false end
+  if el ~= nil and mobs.EL[j] ~= el then return false end
+  return true
+end
+local function spotFits(j, lvl, el)
+  local g = mobs.members[j]
+  if not g then return fitsKind(j, lvl, el) end
+  for q = 1, #g do
+    if fitsKind(g[q], lvl, el) then return true end
+  end
+  return false
+end
+
 local function anonLikelihood(px, py, pz, anon, plates, killed)
   local X, Y, Z, SD = mobs.X, mobs.Y, mobs.Z, mobs.D
   local alive, buckets, members = mobs.alive, mobs.buckets, mobs.members
   local sure, can, nearSure, nearCan = 0, 0, 0, 0
+  local kinds, nk = anon.kinds, #anon.kinds
+  local canK, uncovered = {}, 0
+  for q = 1, nk do canK[q] = 0 end
   local bx, by = floor(px / BUCKET), floor(py / BUCKET)
   for gx = bx - 1, bx + 1 do
     for gy = by - 1, by + 1 do
@@ -429,11 +461,17 @@ local function anonLikelihood(px, py, pz, anon, plates, killed)
             local r = RANGE + sd + 3
             if d2 <= r * r then
               can = can + 1
+              local covered = false
+              for q = 1, nk do
+                local kq = kinds[q]
+                if spotFits(j, kq[1], kq[2]) then canK[q] = canK[q] + 1; covered = true end
+              end
               r = NEAR + sd + 3
               if d2 <= r * r then nearCan = nearCan + 1 end
               r = RANGE - sd - NEG_MARGIN
               if r > 0 and d2 <= r * r then
                 sure = sure + life * aliveQ
+                if not covered then uncovered = uncovered + life * aliveQ end
                 r = NEAR - sd - NEG_MARGIN
                 if r > 0 and d2 <= r * r then nearSure = nearSure + life * aliveQ end
               end
@@ -446,8 +484,12 @@ local function anonLikelihood(px, py, pz, anon, plates, killed)
   local f = 1
   if anon.n > can then f = f * W_OBS ^ (anon.n - can) end
   if anon.near > nearCan then f = f * W_OBS ^ (anon.near - nearCan) end
+  for q = 1, nk do
+    local c = kinds[q][3]
+    if c > canK[q] then f = f * W_OBS ^ (c - canK[q]) end
+  end
   if plates then
-    local m = sure - anon.n
+    local m = max(sure - anon.n, uncovered)
     if m > 0 then f = f * NEG_BASE ^ min(m, NEG_MAX) end
     m = nearSure - anon.near
     if m > 0 then f = f * NEG_BASE ^ min(m, NEG_MAX) end
@@ -624,9 +666,18 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       if o[1] == 0 then anon = { n = 0, near = 0 }; break end
     end
     if anon then
+      -- por nivel y élite: { nivel, élite, cuántos }
+      local byKind = {}
+      anon.kinds = {}
       for _, o in ipairs(obs) do
         anon.n = anon.n + 1
         if o[2] then anon.near = anon.near + 1 end
+        if o[3] or o[4] ~= nil then
+          local key = tostring(o[3]) .. ":" .. tostring(o[4])
+          local kq = byKind[key]
+          if kq then kq[3] = kq[3] + 1
+          else kq = { o[3], o[4], 1 }; byKind[key] = kq; anon.kinds[#anon.kinds + 1] = kq end
+        end
       end
     end
     for _, o in ipairs(anon and {} or obs) do
@@ -659,11 +710,12 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
     -- sin nombres: alrededor de cualquier sitio de enemigo vivo, a la distancia de lo que ves
     local anyList
     if anon and anon.n > 0 then
+      local o = obs[random(1, #obs)]
       anyList = {}
       for j = 1, mobs.n do
-        if mobs.alive[j] > 0.02 then anyList[#anyList + 1] = j end
+        if mobs.alive[j] > 0.02 and fitsKind(j, o[3], o[4]) then anyList[#anyList + 1] = j end
       end
-      if #anyList > 0 then usable[1] = { 0, anon.near > 0 or nil } else anyList = nil end
+      if #anyList > 0 then usable[1] = { 0, o[2] } else anyList = nil end
     end
     if #usable > 0 then
       local X, Y, Z = mobs.X, mobs.Y, mobs.Z
@@ -800,7 +852,7 @@ M.MarkDead = markDead
 
 -- Un enemigo sin nombre ha muerto a tu lado: lo mismo, pero vale el sitio vivo más cercano de
 -- cualquier tipo.
-local function markDeadAnon()
+local function markDeadAnon(lvl, el)
   if not mobs then return end
   local X, Y, Z, life, buckets, members = mobs.X, mobs.Y, mobs.Z, mobs.alive, mobs.buckets, mobs.members
   local next_ = {}     -- lista vieja -> { sitio -> lista nueva }, para que las compartidas sigan juntas
@@ -814,7 +866,7 @@ local function markDeadAnon()
         if b then
           for k = 1, #b do
             local j = b[k]
-            if not ks[j] then
+            if not ks[j] and spotFits(j, lvl, el) then
               local g = members[j]
               local l = life[j]
               if g then
@@ -902,10 +954,19 @@ local function gather()
       -- un enemigo sin nombre (dentro de las mazmorras): cuenta, y si está cerca
       local near = Call(CheckInteractDistance, unit, 4)
       if near ~= nil then near = near and true or false end
-      obs[#obs + 1] = { 0, near }
+      local lvl = Call(UnitLevel, unit)
+      if type(lvl) ~= "number" then lvl = nil end
+      local cls, el = Call(UnitClassification, unit), nil
+      if type(cls) == "string" then
+        el = (cls == "elite" or cls == "rareelite" or cls == "worldboss") and 1 or 0
+      end
+      obs[#obs + 1] = { 0, near, lvl, el }
       anyAnon = true
-      if near then nowNear[unit] = true end
-      if raw then raw[#raw + 1] = "0:" .. bit(near) .. bit(Call(CheckInteractDistance, unit, 3)) end
+      if near then nowNear[unit] = { lvl, el } end
+      if raw then
+        raw[#raw + 1] = "0:" .. bit(near) .. bit(Call(CheckInteractDistance, unit, 3)) .. "L" .. tostring(lvl or "-")
+          .. (el == 1 and "e" or el == 0 and "n" or "-")
+      end
       return
     end
     if not npc or seenGuid[guid] then return end
@@ -921,11 +982,13 @@ local function gather()
   look("target"); look("focus"); look("mouseover")
   -- muertes sin nombre: la barra que tenías al lado ya no está (o sigue, pero muerta)
   local gone = 0
-  for unit in pairs(prevNear) do
-    if not nowNear[unit] and (not Call(UnitExists, unit) or Call(UnitIsDead, unit)) then gone = gone + 1 end
+  for unit, k in pairs(prevNear) do
+    if not nowNear[unit] and (not Call(UnitExists, unit) or Call(UnitIsDead, unit)) then
+      gone = gone + 1
+      markDeadAnon(k[1], k[2])
+    end
   end
-  if gone > 0 and (anyAnon or next(prevNear)) then
-    for _ = 1, gone do markDeadAnon() end
+  if gone > 0 then
     if log then logLine(("D;%.1f;0x%d"):format(GetTime() - log.t0, gone)) end
   end
   prevNear = nowNear
