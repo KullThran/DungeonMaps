@@ -655,8 +655,23 @@ local function markDead(guid, npc)
 end
 M.MarkDead = markDead
 
+-- Registro (DungeonMapsDB.motorLog): lo que ve el motor cada medio segundo, para repetir el
+-- recorrido fuera del juego (tests/sim_motor.lua) y ver qué entrada falla. Una línea por lectura:
+--   t;anda;velocidad;subzona;fuera;x,y,grupo,dispersión;npc:c4c3,...   (c = 1 / 0 / - sin dato)
+-- y sueltas: S;t;mapa;llegada  D;t;npc (muerte)  E;t;encuentro (empieza un jefe)
+local LOG_MAX = 8000
+local log
+local function logLine(line)
+  if not log then return end
+  local l = log.lines
+  if #l >= LOG_MAX then table.remove(l, 1) end
+  l[#l + 1] = line
+end
+local function bit(v) return v == nil and "-" or (v and "1" or "0") end
+
 local function gather()
   local obs, seenGuid = {}, {}
+  local raw = log and {}
   local function look(unit)
     if not Call(UnitExists, unit) then return end
     local guid = Call(UnitGUID, unit)
@@ -668,10 +683,11 @@ local function gather()
     local near = Call(CheckInteractDistance, unit, 4)
     if near ~= nil then near = near and true or false end
     obs[#obs + 1] = { npc, near }
+    if raw then raw[#raw + 1] = npc .. ":" .. bit(near) .. bit(Call(CheckInteractDistance, unit, 3)) end
   end
   for i = 1, 40 do look("nameplate" .. i) end
   look("target"); look("focus"); look("mouseover")
-  return obs, platesLive()
+  return obs, platesLive(), raw
 end
 
 ---------------------------------------------------------------------------
@@ -687,6 +703,7 @@ local lastEnter, enterWasReload = 0, true
 local startedAt, curD = -100, nil
 local hintPlates = false
 local wasOut = false
+local lastRaw
 local lastSeenN = 0
 local lastError
 
@@ -728,7 +745,7 @@ local function tick(dt)
   local obs, plates
   if obsAcc >= OBS_EVERY then
     obsAcc = 0
-    obs, plates = gather()
+    obs, plates, lastRaw = gather()
     lastSeenN = #obs
     hintPlates = not cvarOn("nameplateShowEnemies")
   end
@@ -736,6 +753,12 @@ local function tick(dt)
   if obs then
     estimate()
     if spread and spread < TRAIL_SPREAD then markTrail(estX, estY) end
+    if log then
+      local sp = Call(GetUnitSpeed, "player")
+      logLine(("%.1f;%s;%s;%s;%s;%.1f,%.1f,%.2f,%.0f;%s"):format(GetTime() - log.t0, isMoving and 1 or 0,
+        type(sp) == "number" and ("%.1f"):format(sp) or "-", sub, plates and 1 or 0,
+        estX or 0, estY or 0, share or 0, spread or 0, table.concat(lastRaw or {}, ",")))
+    end
   end
 end
 
@@ -759,6 +782,7 @@ events:RegisterEvent("PLAYER_STARTED_MOVING")
 events:RegisterEvent("PLAYER_STOPPED_MOVING")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 pcall(events.RegisterEvent, events, "COMBAT_LOG_EVENT_UNFILTERED")
+pcall(events.RegisterEvent, events, "ENCOUNTER_START")
 events:SetScript("OnEvent", function(_, event, a1, a2)
   if event == "PLAYER_STARTED_MOVING" then moving = true
   elseif event == "PLAYER_STOPPED_MOVING" then moving = false
@@ -771,11 +795,17 @@ events:SetScript("OnEvent", function(_, event, a1, a2)
       trail = {}
       estimate()
     end
+  elseif event == "ENCOUNTER_START" and running and log then
+    local enc = tonumber(ns.Plain(a1))
+    if enc then logLine(("E;%.1f;%d"):format(GetTime() - log.t0, enc)) end
   elseif event == "COMBAT_LOG_EVENT_UNFILTERED" and running then
     local ok, _, sub, _, _, _, _, _, guid = pcall(CombatLogGetCurrentEventInfo)
     if ok and not ns.IsSecret(sub) and not ns.IsSecret(guid) and (sub == "UNIT_DIED" or sub == "PARTY_KILL") then
       local npc = npcOf(guid)
-      if npc then markDead(guid, npc) end
+      if npc then
+        markDead(guid, npc)
+        if log then logLine(("D;%.1f;%d"):format(GetTime() - log.t0, npc)) end
+      end
     end
   end
 end)
@@ -801,6 +831,16 @@ function M.Start(id, fresh)
   trail = {}
   if fresh == nil then fresh = (GetTime() - lastEnter) < 15 and not enterWasReload end
   local sub = Call(GetSubZoneText) or ""
+  -- registro: uno nuevo al entrar por la puerta o en otra instancia; si no, sigue el que había
+  if ns.db then
+    local L = ns.db.motorLog
+    if fresh or not L or L.map ~= id then
+      L = { map = id, t0 = GetTime(), lines = {} }
+      ns.db.motorLog = L
+    end
+    log = L
+    logLine(("S;%.1f;%d;%s"):format(GetTime() - L.t0, id, fresh and 1 or 0))
+  end
   if not (fresh and seedEntries(D, sub)) then
     spreadAll(knownName[sub] and sub or nil)
   end
