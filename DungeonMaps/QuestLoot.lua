@@ -970,6 +970,15 @@ function QL.HolidayMark(q, size)
   return ("|T%d:%d:%d|t "):format(H.icon, size, size)
 end
 
+-- el icono de la profesión que pide, delante del nombre
+function QL.SkillMark(q, size)
+  local sk = QL.SkillState(q)
+  local tex = sk and QL.SkillIcon(sk.line)
+  if not tex then return "" end
+  size = size or 15
+  return ("|T%s:%d:%d|t "):format(tostring(tex), size, size)
+end
+
 local SEASON_OFF, SEASON_ON = { 0.72, 0.72, 0.78 }, { 0.95, 0.78, 0.40 }
 local SKILL_COLOR = { ok = { 0.55, 0.85, 0.45 }, low = { 1, 0.7, 0.25 }, none = { 1, 0.42, 0.3 } }
 
@@ -1110,7 +1119,7 @@ local function questTip(q)
     end
     local sk = QL.SkillState(q)
     local skTxt, skC = skillText(sk)
-    if skTxt then GameTooltip:AddLine(skillName(sk.line) .. ": " .. skTxt, skC[1], skC[2], skC[3]) end
+    if skTxt then GameTooltip:AddLine(QL.SkillMark(q, 14) .. skillName(sk.line) .. ": " .. skTxt, skC[1], skC[2], skC[3]) end
     -- su tipo (introductoria, escolta, con tiempo, repetible, élite...), en una línea
     local kinds = QL.QuestTypes(q)
     if #kinds > 0 then
@@ -1790,7 +1799,7 @@ local function questEntries(mid, isOpen)
     local cfile = questClass(q)
     local text = QL.Title(q)
     if n then text = n .. ". " .. text end
-    text = QL.HolidayMark(q, 15) .. text
+    text = QL.HolidayMark(q, 15) .. QL.SkillMark(q, 15) .. text
     if QL.IsForever(q) then text = QL.ForeverMark(15) .. text end
     out[#out + 1] = { h = QCARD_H, q = q, qid = q[1], text = text, color = { r, g, b }, state = st,
       sub = sub, subColor = subColor, inside = (q.start and q.start.i) and not locked or false,
