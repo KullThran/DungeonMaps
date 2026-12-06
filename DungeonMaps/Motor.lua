@@ -46,6 +46,12 @@ local NOT_FRESH_ALIVE = 0.6 -- sin entrar por la puerta (un /reload dentro) no s
 local LOST = 1e-6         -- media de peso por debajo de la cual el motor se da por perdido
 local INJECT_TRIES = 10   -- intentos por hipótesis nueva
 local INJECT = 0.05        -- parte de hipótesis nuevas alrededor de lo que ves
+-- ... y si el odómetro (la brújula) dice cómo te mueves: ninguna. En una mazmorra llena de enemigos
+-- iguales (la Cumbre de Roca Negra: élites 54-55) hay sitios parecidos por todas partes, y las
+-- hipótesis traídas allí ganan en cuanto las barras no cuadran un momento en el sitio bueno: el
+-- mapa salta 100-300 yd. Con la brújula, la recuperación llega por sus pares (y si nada cuadra, se
+-- empieza de nuevo). En la simulación: de 642 saltos de más de 40 yd a 171, y mejores medianas.
+local ODO_INJECT = 0
 local TUNE = {}            -- (para las pruebas)
 M._Tune = TUNE
 local TRAIL_W = 0.9        -- en marcha y sin nada a la vista: fuera de tu rastro pesa menos
@@ -1036,7 +1042,7 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       local wmean = 0
       for i = 1, N do wmean = wmean + PW[i] end
       wmean = max(wmean / N, 1e-3)
-      for _ = 1, floor(N * (odoX and (TUNE.odoInject or INJECT) or INJECT)) do
+      for _ = 1, floor(N * (odoX and (TUNE.odoInject or ODO_INJECT) or INJECT)) do
         for _ = 1, INJECT_TRIES do
           local o = usable[random(1, #usable)]
           local list = anyList or mobs.byNpc[o[1]]
