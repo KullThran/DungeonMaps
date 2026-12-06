@@ -378,10 +378,14 @@ end
 function B.Facing() if on then return facing end end
 function B.Yaw() if on and yaw then return yaw, GetTime() - yawAt end end
 
+-- (el marcador no existe hasta que se sigue algo: basta con que el juego tenga las funciones)
 function B.Usable()
-  return not blocked and C_SuperTrack and C_SuperTrack.SetSuperTrackedMapPin and navFrame() ~= nil
-    and ns.Anchors and #ns.Anchors >= 4 and true or false
+  return not blocked and C_SuperTrack and C_SuperTrack.SetSuperTrackedMapPin and C_Navigation
+    and C_Navigation.GetFrame and ns.Anchors and #ns.Anchors >= 4 and true or false
 end
+
+-- ¿da rumbo ahora mismo? (para el estado del mapa)
+function B.Working() return on and yaw ~= nil and GetTime() - yawAt < 3 end
 
 function B.Start(wx, wy, wz)
   hookKeys()

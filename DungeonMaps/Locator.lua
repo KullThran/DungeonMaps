@@ -472,6 +472,9 @@ function L.Start(id, map)
   local Bj = ns.Brujula
   compass = motorOn and Bj and Bj.Usable() and true or false
   if compass then Bj.Start(cx, cy, map.zmid or 0) end
+  -- en el registro: si la brújula está cargada y si arranca (un archivo nuevo del addon solo
+  -- entra al abrir el juego)
+  if motorOn and Mo.LogLine then Mo.LogLine(("BS;%s;%s"):format(Bj and "1" or "0", compass and "1" or "0")) end
   if not L.Available() then
     -- sin distancias: solo el motor propio (si esta instancia tiene sus datos), con la brújula
     if not motorOn then return false end
@@ -606,7 +609,11 @@ function L.Get()
 end
 
 function L.Status()
-  if running and motorRules() then return ns.Motor.Status() end
+  if running and motorRules() then
+    local st = ns.Motor.Status()
+    if compass and ns.Brujula.Working() then st = st .. " · " .. T("compass_tag") end
+    return st
+  end
   return status
 end
 
