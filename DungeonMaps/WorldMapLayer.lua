@@ -19,7 +19,7 @@ local W = {}
 ns.WorldMapLayer = W
 
 local overlay, canvas, arrow, nameText, statusText, topLayer
-local rail, btnInstance, btnWorld, btnFloors, btnBosses, btnMini, btnAtlas, btnOptions
+local rail, btnInstance, btnWorld, btnFloors, btnBosses, btnAtlas, btnOptions
 local hooked = false
 local follow = true
 local dragging
@@ -49,7 +49,7 @@ end
 local ICONS = "Interface\\AddOns\\DungeonMaps\\Media\\Icons"
 local ICON_SIZE, ICON_GAP, GROUP_GAP = 30, 4, 10
 local PLATE = { normal = 0, hover = 1, active = 2, disabled = 3 }
-local GLYPH = { instance = { 0, 1 }, world = { 1, 1 }, floors = { 2, 1 }, atlas = { 3, 1 }, options = { 0, 2 }, bosses = { 2, 2 }, mini = { 3, 3 } }
+local GLYPH = { instance = { 0, 1 }, world = { 1, 1 }, floors = { 2, 1 }, atlas = { 3, 1 }, options = { 0, 2 }, bosses = { 2, 2 } }
 
 local function setCell(t, col, row)
   t:SetTexCoord(col * 0.25, (col + 1) * 0.25, row * 0.25, (row + 1) * 0.25)
@@ -128,13 +128,6 @@ local function updateButtons()
   btnFloors:SetActive(ns.db.floors ~= "all")
   btnBosses:SetEnabled(onInstance)
   btnBosses:SetActive(ns.db.bosses ~= false)
-  btnMini:SetEnabled(onInstance)
-  btnMini:SetActive(ns.db.miniOnMap and true or false)
-end
-
--- ¿el minimapa del juego va dentro del plano? (solo con el plano a la vista y el localizador en marcha)
-local function miniOn()
-  return ns.db.miniOnMap and overlay and overlay:IsShown() and ns.Locator.IsRunning() and true or false
 end
 
 -- Un estrato por encima del mapa (como mucho FULLSCREEN_DIALOG: los tooltips siempre encima)
@@ -154,7 +147,6 @@ local function raise()
   arrow.holder:SetFrameLevel(5)
   arrow.root:SetFrameLevel(6)
   if ns.QuestTracker.frame then ns.QuestTracker.frame:SetFrameLevel(7) end
-  ns.MiniOnMap.Raise(overlay)
   rail:SetFrameLevel(8)
   for _, btn in ipairs(rail.buttons) do btn:SetFrameLevel(9) end
   -- los controles que otros addons ponen sobre el mapa (RareScanner: su buscador y su filtro, con
@@ -237,12 +229,6 @@ local function build()
     updateButtons()
     if ns.Atlas.IsShown() then ns.Atlas.Redraw() end
   end, function() return ns.db.bosses ~= false and T("bosses_shown") or T("bosses_hidden") end)
-  btnMini = add("mini", function()
-    ns.db.miniOnMap = not ns.db.miniOnMap or nil
-    if not ns.db.miniOnMap then ns.MiniOnMap.Release() end
-    follow = true
-    updateButtons()
-  end, function() return T("mini_on_map") end)
   btnAtlas = add("atlas", function()
     local id = ns.CurrentInstance()
     if id then ns.Atlas.Show(id) else ns.Atlas.Toggle() end
@@ -253,8 +239,6 @@ local function build()
   raise()
 
   overlay:SetScript("OnMouseWheel", function(self, delta)
-    -- con el minimapa dentro, la rueda es el zoom del minimapa (el plano lo sigue)
-    if ns.MiniOnMap.Active() then ns.MiniOnMap.Zoom(delta); return end
     local cx, cy = GetCursorPosition()
     local s = self:GetEffectiveScale()
     local mx, my = self:GetCenter()
@@ -274,15 +258,7 @@ local function build()
       fittedFor = nil
     end
   end)
-  overlay:SetScript("OnMouseUp", function()
-    -- con el minimapa dentro: has movido el plano hasta que encaja; lo que queda bajo el centro
-    -- (bajo la flecha del minimapa) es tu sitio
-    if dragging and dragging[5] and ns.MiniOnMap.Active() then
-      ns.Locator.SetHere(canvas.ox, canvas.oy, ns.Locator.Floor())
-      follow = true
-    end
-    dragging = nil
-  end)
+  overlay:SetScript("OnMouseUp", function() dragging = nil end)
   overlay:SetScript("OnUpdate", function() W.OnUpdate() end)
   overlay:Hide()
   updateButtons()
@@ -311,16 +287,7 @@ function W.OnUpdate()
     end
   end
 
-  local mini = miniOn()
-  if mini then
-    -- el minimapa está siempre en el centro: el plano va contigo (aunque aún dude) salvo mientras
-    -- lo arrastras para encajarlo
-    if x and not (dragging and dragging[5]) then canvas.ox, canvas.oy = x, y end
-    ns.MiniOnMap.Show(overlay, canvas, dragging and dragging[5])
-  else
-    ns.MiniOnMap.Release()
-    if fixed and follow then canvas.ox, canvas.oy = x, y end
-  end
+  if fixed and follow then canvas.ox, canvas.oy = x, y end
   canvas.zFilter = (ns.db.floors ~= "all") and ns.Locator.Floor(z, fixed) or nil
   canvas:Layout()
   if fixed then ns.ZoneLayer.Draw("world", canvas, x, y, z) else ns.ZoneLayer.Draw("world", canvas) end
@@ -341,9 +308,7 @@ function W.OnUpdate()
   statusText:SetText(ns.Locator.IsRunning() and ns.Locator.Status() or T("locator_off"))
   -- con el motor propio la flecha sale también cuando aún no está seguro, más tenue
   local guess = x and not fixed and ns.Locator.UsingMotor and ns.Locator.UsingMotor()
-  if mini then
-    arrow.holder:Hide()   -- la flecha del minimapa, en el centro, eres tú
-  elseif fixed or guess then
+  if fixed or guess then
     local dx, dy = canvas:Project(x, y)
     arrow.holder:ClearAllPoints()
     arrow.holder:SetPoint("CENTER", overlay, "CENTER", dx, -dy)
@@ -362,7 +327,6 @@ function W.Update()
   local show = WorldMapFrame:IsShown() and wanted()
   overlay:SetShown(show and not userHidden)
   rail:SetShown(show)
-  if not overlay:IsShown() then ns.MiniOnMap.Release() end
   updateButtons()
   if show then
     raise()
@@ -385,13 +349,11 @@ function W.Hook()
     if tempWorld then userHidden = false; tempWorld = false end
     if overlay then overlay:Hide() end
     if rail then rail:Hide() end
-    ns.MiniOnMap.Release()
   end)
 end
 
 -- Al cambiar de instancia se vuelve a mostrar la planta y a encuadrar
 function W.OnInstanceChanged()
-  ns.MiniOnMap.Release()
   userHidden = false
   tempWorld = false
   fittedFor = nil

@@ -54,8 +54,7 @@ end
 local function onUpdate()
   -- con el motor propio (dentro de las mazmorras) el minimapa del juego ya te pone bien:
   -- no se pinta nada encima
-  -- (y con el minimapa dentro del mapa M tampoco: ahí se compara su dibujo con el plano)
-  if (ns.Locator.UsingMotor and ns.Locator.UsingMotor()) or (ns.MiniOnMap and ns.MiniOnMap.Active()) then
+  if ns.Locator.UsingMotor and ns.Locator.UsingMotor() then
     needle.frame:Hide()
     holder.backdrop:Hide()
     canvas.frame:Hide()

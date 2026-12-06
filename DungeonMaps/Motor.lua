@@ -1648,10 +1648,9 @@ end
 function M.IsRunning() return running end
 
 -- una posición buena de otra fuente (el localizador por distancias): todas las hipótesis allí
--- (force: la pone el jugador a mano; se hace caso aunque el motor esté cerca y seguro)
-function M.Anchor(x, y, z, sigma, force)
+function M.Anchor(x, y, z, sigma)
   if not map or not running or wasOut or outdoors() then return end
-  if not force and estX and spread and spread < 2 * (sigma or 5) + 10 and (estX - x) ^ 2 + (estY - y) ^ 2 < (2 * (sigma or 5) + 10) ^ 2 then return end
+  if estX and spread and spread < 2 * (sigma or 5) + 10 and (estX - x) ^ 2 + (estY - y) ^ 2 < (2 * (sigma or 5) + 10) ^ 2 then return end
   seedAround({ x, y, z or estZ or 0 }, max(sigma or 5, 3))
   estimate()
 end
