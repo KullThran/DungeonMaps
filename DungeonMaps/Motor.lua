@@ -835,14 +835,45 @@ function M.SetOdometer(fn) odometer = fn end
 local BEAR_FLOOR = 0.03     -- lo que pesa como mínimo (por si la lectura venía mal)
 local bearQ = {}
 function M.Bearings(p) if #bearQ < 8 then bearQ[#bearQ + 1] = p end end
-local function bearingWeights()
+local BEAR_INJECT = 0.05    -- parte de hipótesis nuevas en la línea de cada par
+local BEAR_TRIES = 40       -- sitios al azar del suelo que se prueban por hipótesis nueva
+local function bearResid(b, X, Y)
+  local r = (atan2(b[2] - Y, b[1] - X) + b[3]) - (atan2(b[5] - Y, b[4] - X) + b[6])
+  return (r + pi) % (2 * pi) - pi
+end
+-- Un par dice en qué línea estás aunque ninguna hipótesis esté en ella (tras un /reload, o si el
+-- motor se fue lejos): se traen unas pocas a la línea, de todo el suelo (de tu subzona si se sabe),
+-- y lo demás (otros pares, los enemigos) decide en qué punto de ella.
+local function bearingInject(sub)
+  local name = sub and knownName[sub] and sub or nil
+  local wmean = 0
+  for i = 1, N do wmean = wmean + PW[i] end
+  wmean = max(wmean / N, 1e-3)
   for _, b in ipairs(bearQ) do
-    local mX, mY, am, pX, pY, ap, oN, oW, sig = b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9]
+    local k = 1 / (2 * b[9] * b[9])
+    for _ = 1, floor(N * BEAR_INJECT) do
+      for _ = 1, BEAR_TRIES do
+        local x, y, z, a = randomCell(name)
+        if not x then break end
+        local r = bearResid(b, -y + b[7], -x + b[8])
+        if random() < exp(-r * r * k) then
+          local j = random(1, N)
+          PX[j], PY[j], PZ[j], PA[j], PH[j], PW[j] = x, y, z, a, random() * 2 * pi, wmean
+          PK[j] = PK[random(1, N)]
+          break
+        end
+      end
+    end
+  end
+end
+local function bearingWeights(sub)
+  bearingInject(sub)
+  for _, b in ipairs(bearQ) do
+    local oN, oW, sig = b[7], b[8], b[9]
     local k = 1 / (2 * sig * sig)
     for i = 1, N do
       local X, Y = -PY[i] + oN, -PX[i] + oW
-      local r = (atan2(mY - Y, mX - X) + am) - (atan2(pY - Y, pX - X) + ap)
-      r = (r + pi) % (2 * pi) - pi
+      local r = bearResid(b, X, Y)
       PW[i] = PW[i] * (BEAR_FLOOR + (1 - BEAR_FLOOR) * exp(-r * r * k))
     end
   end
@@ -1023,7 +1054,7 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       end
     end
   end
-  if #bearQ > 0 then bearingWeights() end
+  if #bearQ > 0 then bearingWeights(sub) end
   local tot, tot2 = 0, 0
   for i = 1, N do
     local w = PW[i]
