@@ -232,6 +232,8 @@ SlashCmdList.DUNGEONMAPS = function(msg)
   elseif cmd == "collector" then
     ns.db.collector = not ns.db.collector
     ns.Print(T(ns.db.collector and "collector_on" or "collector_off"))
+  elseif cmd == "sonda" or cmd == "probe" then
+    ns.Sonda.Start()
   elseif cmd == "debug" then
     ns.db.debug = not ns.db.debug
     ns.Print(T("debug", yesno(ns.db.debug)))

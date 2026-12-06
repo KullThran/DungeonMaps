@@ -40,6 +40,8 @@ Data\ForeverArt.lua
 Locales.lua
 Util.lua
 Motor.lua
+Odometro.lua
+Sonda.lua
 Locator.lua
 Allies.lua
 BossModel.lua

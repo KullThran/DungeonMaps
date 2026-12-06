@@ -46,6 +46,8 @@ local NOT_FRESH_ALIVE = 0.6 -- sin entrar por la puerta (un /reload dentro) no s
 local LOST = 1e-6         -- media de peso por debajo de la cual el motor se da por perdido
 local INJECT_TRIES = 10   -- intentos por hipótesis nueva
 local INJECT = 0.05        -- parte de hipótesis nuevas alrededor de lo que ves
+local TUNE = {}            -- (para las pruebas)
+M._Tune = TUNE
 local TRAIL_W = 0.9        -- en marcha y sin nada a la vista: fuera de tu rastro pesa menos
 local CLUSTER2 = 12 * 12   -- radio del grupo más denso (yd²)
 local CANDIDATES = 40
@@ -816,8 +818,40 @@ end
 --   plates: true si las barras de nombre de enemigos están a la vista (para lo que NO se ve)
 --   falling: si estás cayendo
 ---------------------------------------------------------------------------
+-- Odómetro: si alguna fuente del juego dice cuánto te has movido sobre el mapa (dx, dy en yd),
+-- cada hipótesis se mueve eso mismo (con un poco de error de escala y de giro) en vez de ir a
+-- ciegas con la velocidad: entonces el dibujo del camino contra las paredes basta para situarte.
+local ODO_SCALE, ODO_ROT, ODO_JIT = 0.03, 0.03, 0.15
+local ODO_GAP, ODO_OFF = 4, 0.8  -- yd fuera del suelo que se perdonan, y lo que pesa cada paso así
+local POFF = {}             -- yd seguidas de cada hipótesis fuera del suelo
+local odometer             -- function() -> dx, dy (o nil si no sabe)
+local odoX, odoY           -- lo de este paso
+function M.SetOdometer(fn) odometer = fn end
+
 local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
-  if moving and speed > 0 then
+  if odoX then
+    local len = sqrt(odoX * odoX + odoY * odoY)
+    if len > 0.02 then
+      local down = falling and FALL_Z or STEP_Z
+      local h0 = atan2(odoY, odoX)
+      for i = 1, N do
+        local h = h0 + gauss() * ODO_ROT
+        local d = len * (1 + gauss() * ODO_SCALE)
+        local nx = PX[i] + cos(h) * d + gauss() * ODO_JIT * len
+        local ny = PY[i] + sin(h) * d + gauss() * ODO_JIT * len
+        local z, a = floorAt(nx, ny, PZ[i], STEP_Z + len, down)
+        PX[i], PY[i], PH[i] = nx, ny, h
+        if z then
+          PZ[i], PA[i], POFF[i] = z, a, 0
+        else
+          -- fuera del suelo de los datos: un trocito puede ser un hueco de los datos (o una esquina
+          -- que cortas); un buen tramo es atravesar una pared, y esa hipótesis no vale
+          POFF[i] = (POFF[i] or 0) + d
+          PW[i] = PW[i] * (POFF[i] > ODO_GAP and W_WALL or ODO_OFF)
+        end
+      end
+    end
+  elseif moving and speed > 0 then
     local turn = TURN * sqrt(dt)
     local down = falling and FALL_Z or STEP_Z
     for i = 1, N do
@@ -943,7 +977,7 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       local wmean = 0
       for i = 1, N do wmean = wmean + PW[i] end
       wmean = max(wmean / N, 1e-3)
-      for _ = 1, floor(N * INJECT) do
+      for _ = 1, floor(N * (odoX and (TUNE.odoInject or INJECT) or INJECT)) do
         for _ = 1, INJECT_TRIES do
           local o = usable[random(1, #usable)]
           local list = anyList or mobs.byNpc[o[1]]
@@ -1364,6 +1398,11 @@ local function tick(dt)
     lastSeenN = #obs
     hintPlates = not cvarOn("nameplateShowEnemies")
   end
+  odoX, odoY = nil, nil
+  if odometer then
+    local ok, dx, dy = pcall(odometer, known and speed or nil, dt)
+    if ok and type(dx) == "number" and type(dy) == "number" then odoX, odoY = dx, dy end
+  end
   stepFilter(dt, isMoving, lastSpeed, sub, obs, plates, Call(IsFalling) and true or false, lastSeenN == 0)
   if obs then
     estimate()
@@ -1497,6 +1536,7 @@ function M.Start(id, fresh)
   readRange()
   rebuildRT()
   ringNext, ringTries = 0, 0
+  if ns.Odometro then ns.Odometro.Start() end
   trail = {}
   prevNear = {}
   local sub = Call(GetSubZoneText) or ""
@@ -1619,6 +1659,7 @@ M._Ambig = function(n)
 end
 M._Estimate = function() return estX, estY, estZ, spread, share end
 M._Mobs = function() return mobs end
+M._P = function() return PX, PY, PW, N end
 M._RT = function() return RT end
 M._Map = function() return map end
 M._Driver = function() return driver end
