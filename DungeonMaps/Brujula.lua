@@ -24,7 +24,8 @@ local PIN = (Enum and Enum.SuperTrackingMapPinType and Enum.SuperTrackingMapPinT
 local MIN_DIST = 300        -- yd: más cerca, lo que no se sabe de tu posición tuerce el rumbo
 local FAR = 2500            -- yd: a partir de aquí el ancla casi no depende de dónde estés
 local NEAR = 2500           -- yd: anclas que sirven para situarte
-local SETTLE = 0.04         -- s tras cambiar de ancla (el marcador tarda un fotograma en moverse)
+local SETTLE = 0.1          -- s tras cambiar de ancla (en el juego el marcador tarda hasta 50 ms)
+local STALE_MAX = 0.4       -- s: si aún parece el marcador del ancla anterior, se espera hasta esto
 local FRESH = 0.4           -- s: lectura de la cámara que aún vale
 local CENTER = rad(28)      -- más lejos del centro que esto, se busca otra ancla en cada lectura
 local VIEW = rad(38)        -- anclas que deberían verse en pantalla (la mitad del campo de visión)
@@ -32,7 +33,9 @@ local EDGE = 20             -- px: el juego deja el marcador a 15 del borde cuan
 local TURN_RATE = pi        -- rad/s de giro con el teclado
 local FOLLOW = 0.8          -- s: al andar sin ratón la cámara vuelve detrás de ti
 local PAIR_EVERY = 2        -- s entre lecturas para situarte (más a menudo no ayuda en la simulación)
-local STILL = rad(0.25)     -- la cámara no se ha movido entre dos lecturas del ancla lejana
+local STILL = rad(1.5)      -- la cámara casi no se ha movido entre dos lecturas del ancla lejana
+local STILL_RATE = rad(3)   -- rad/s: por debajo, la cámara está quieta (entre fotogramas no se ve: a 150 fps
+                            -- un giro de 200°/s son 1,3° por lectura)
 local SEEK_REST = 0.5       -- s de descanso tras una vuelta de búsqueda sin suerte
 local RUN = 7               -- yd/s si el juego no da la velocidad (en combate es secreta)
 
@@ -40,6 +43,8 @@ local on = false
 local cx, cy, cz             -- centro de la instancia (mundo) para cuando el motor aún no sabe
 local list = {}              -- anclas { id, x (norte), y (oeste), z }
 local cur, curAt, curFrames  -- ancla seguida, desde cuándo, fotogramas desde el cambio
+local prevA, curOk           -- ancla anterior; si ya se ha visto el marcador en la nueva
+local yawRate = 0            -- rad/s a los que gira la cámara
 local yaw, yawAt, pitch      -- rumbo de la cámara (rad, 0 = norte, antihorario) y su inclinación
 local facing                 -- rumbo del personaje
 local lastNow                -- último paso
@@ -164,13 +169,20 @@ local function offAxis(a, X, Y, Z)
   return nil
 end
 
+local ours
 local function track(a, now)
   if blocked then return false end
+  -- si mientras tanto has elegido seguir otra cosa, no se te quita
+  if cur and not ours() then
+    pausedUntil, cur, mode, seekList, seekI = now + 3, nil, "seek", {}, 0
+    return false
+  end
   if not pcall(C_SuperTrack.SetSuperTrackedMapPin, PIN, a.id) then
     blocked = true
     return false
   end
-  cur, curAt, curFrames = a, now, 0
+  prevA = cur
+  cur, curAt, curFrames, curOk = a, now, 0, false
   return true
 end
 
@@ -216,7 +228,7 @@ local function buildSeek(X, Y)
 end
 
 -- ¿el juego sigue nuestro ancla? (si sigues otra cosa, se cede un rato)
-local function ours()
+function ours()
   local kind, id = Call(C_SuperTrack.GetSuperTrackedMapPin)
   return kind == PIN and cur and id == cur.id
 end
@@ -227,13 +239,47 @@ local function readCur(now)
   local a = offAxis(cur, CX, CY, Z)
   if not a then return nil end
   stats.reads = stats.reads + 1
-  return a, bearing(cur, CX, CY) + a
+  local y = bearing(cur, CX, CY) + a
+  -- lo rápido que gira la cámara (entre lecturas seguidas de la misma ancla)
+  if yaw and curOk and now > yawAt and now - yawAt < 0.3 then
+    yawRate = yawRate + (wrap(y - yaw) / (now - yawAt) - yawRate) * 0.5
+  end
+  return a, y
+end
+
+-- Tras cambiar de ancla, el marcador puede seguir un momento sobre la anterior: si lo que se ve
+-- cuadra mejor con la anterior (contando lo que gira la cámara), aún no ha cambiado.
+local function stale(now)
+  if curOk then return false end
+  if prevA and prevA ~= cur and yaw and now - yawAt < 0.5 and now - curAt < STALE_MAX then
+    local X, Y, Z = where()
+    local CX, CY = camera(X, Y)
+    local p0 = pitch
+    local aOld = offAxis(prevA, CX, CY, Z)
+    local aNew = offAxis(cur, CX, CY, Z)
+    if not aNew then pitch = p0 end
+    if aOld and aNew then
+      local want = yaw + yawRate * (now - yawAt)
+      local eOld = abs(wrap(bearing(prevA, CX, CY) + aOld - want))
+      local eNew = abs(wrap(bearing(cur, CX, CY) + aNew - want))
+      if eOld + rad(2) < eNew then return true end
+    end
+  end
+  curOk = true
+  return false
 end
 
 -- con el ratón y las teclas, hacia dónde mira el personaje
+-- rumbo de la cámara ahora: la última lectura más lo que ha girado desde entonces
+local function yawNow(now)
+  if not yaw then return nil end
+  return wrap(yaw + yawRate * min(now - yawAt, 0.25))
+end
+
 local function updateFacing(now, dt)
   local R, L = button("RightButton"), button("LeftButton")
   local fresh = yaw and now - yawAt < FRESH
+  local yaw = yawNow(now)
   if R then
     -- con el botón derecho el personaje gira con la cámara
     facing = fresh and yaw or nil
@@ -275,7 +321,7 @@ function B.Step(now)
     return
   end
   local X, Y, _, posErr = where()
-  local settled = cur and now - curAt >= SETTLE and curFrames >= 2
+  local settled = cur and now - curAt >= SETTLE and curFrames >= 2 and not stale(now)
   if mode == "seek" then
     if settled then
       local a, y = readCur(now)
@@ -316,7 +362,7 @@ function B.Step(now)
           -- más centrada, o (cada poco) una que dependa menos de dónde estás
           log("BM;%d;%.4f;%d", cur.id, a, b.id)
           track(b, now); main = b; mainRead = nil
-        elseif now >= nextPair and prev and abs(prev.a - a) < STILL then
+        elseif now >= nextPair and prev and abs(yawRate) < STILL_RATE then
           -- la cámara está quieta: una lectura de un ancla cercana para situarte
           nextPair = now + PAIR_EVERY
           local p = pick(yaw, X, Y, true, main, posErr)
@@ -341,7 +387,7 @@ function B.Step(now)
           yaw, yawAt = y, now
           mainRead = { a = a, t = now }
           if probeRead and before and abs(before.a - a) < STILL then
-            B.EmitPair(main, (before.a + a) / 2, probe, probeRead.a)
+            B.EmitPair(main, (before.a + a) / 2, probe, probeRead.a, abs(before.a - a) / 2)
           elseif probeRead then
             log("BP;%d;%.4f;%.4f;%.4f", probe.id, probeRead.a, before and before.a or 0, a)
           end
@@ -358,7 +404,7 @@ function B.Step(now)
 end
 
 -- dos anclas leídas con la cámara quieta: el motor sabe en qué línea estás
-function B.EmitPair(m, am, p, ap)
+function B.EmitPair(m, am, p, ap, extra)
   local Mo = ns.Motor
   if not (Mo and Mo.Bearings) then return end
   local X, Y = where()
@@ -366,7 +412,7 @@ function B.EmitPair(m, am, p, ap)
   local dP = sqrt((p.x - X) ^ 2 + (p.y - Y) ^ 2)
   -- error: el píxel casi no cuenta; sí lo que no se sabe de la lente y de dónde está la cámara
   -- (contado con holgura: en la simulación, más estrecho tira de hipótesis buenas)
-  local sig = rad(0.75) + 0.18 * (abs(am) + abs(ap)) + 18 / max(dP, 100)
+  local sig = rad(0.75) + 0.18 * (abs(am) + abs(ap)) + 18 / max(dP, 100) + (extra or 0)
   stats.pairs = stats.pairs + 1
   Mo.Bearings({ m.x, m.y, am, p.x, p.y, ap, oN, oW, sig })
   if Mo.LogLine then
@@ -396,7 +442,7 @@ function B.Odometer(speed, dt)
 end
 
 function B.Facing() if on then return facing end end
-function B.Yaw() if on and yaw then return yaw, GetTime() - yawAt end end
+function B.Yaw() if on and yaw then return yawNow(GetTime()), GetTime() - yawAt end end
 
 -- (el marcador no existe hasta que se sigue algo: basta con que el juego tenga las funciones)
 function B.Usable()
@@ -414,6 +460,7 @@ function B.Start(wx, wy, wz)
   for _, n in ipairs(ns.Anchors or {}) do list[#list + 1] = { id = n[1], x = n[2], y = n[3], z = n[4] } end
   on = true
   cur, yaw, yawAt, pitch, facing, lastNow = nil, nil, nil, nil, nil, nil
+  prevA, curOk, yawRate = nil, false, 0
   mode, seekList, seekI, seekRest, pausedUntil, nextPair = "seek", {}, 0, 0, 0, 0
   main, mainRead, probe, probeRead = nil, nil, nil, nil
   stats = { reads = 0, pairs = 0, seeks = 0 }
