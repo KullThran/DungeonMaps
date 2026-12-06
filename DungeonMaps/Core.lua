@@ -233,7 +233,10 @@ SlashCmdList.DUNGEONMAPS = function(msg)
     ns.db.collector = not ns.db.collector
     ns.Print(T(ns.db.collector and "collector_on" or "collector_off"))
   elseif cmd == "sonda" or cmd == "probe" then
-    if rest:lower():find("^br") or rest:lower():find("^comp") then ns.Sonda.StartCompass() else ns.Sonda.Start() end
+    local r = rest:lower()
+    if r:find("^br") or r:find("^comp") then ns.Sonda.StartCompass()
+    elseif r:find("^pu") or r:find("^way") or r:find("^po") then ns.Sonda.StartWaypoint()
+    else ns.Sonda.Start() end
   elseif cmd == "debug" then
     ns.db.debug = not ns.db.debug
     ns.Print(T("debug", yesno(ns.db.debug)))

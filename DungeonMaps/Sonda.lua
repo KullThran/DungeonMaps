@@ -7,6 +7,7 @@
 -- Se guarda en DungeonMapsDB.sonda; con un /reload queda en el disco para estudiarlo.
 
 local _, ns = ...
+local Call = ns.Call
 local S = {}
 ns.Sonda = S
 
@@ -254,4 +255,149 @@ function S.StartCompass()
   cRun = true
   cDriver:Show()
   ns.Print("sonda brújula: 60 s. Quieto 10 s; luego gira despacio una vuelta entera con el botón derecho; luego anda recto y gira.")
+end
+
+---------------------------------------------------------------------------
+-- Sonda punto (/dmaps sonda punto): los puntos de vuelo del continente salen dentro de la
+-- mazmorra con sus coordenadas tal cual (Molino Tarren a 566 yd de la Cumbre de Roca Negra), así
+-- que un punto de ruta propio puesto en el mapa del continente con las coordenadas de un sitio de
+-- la instancia debería salir a tu lado. Uno cercano daría tu posición con mucha más precisión que
+-- los lejanos. Se alternan puntos de ruta alrededor de donde cree el motor que estás con un punto
+-- de vuelo (para saber hacia dónde mira la cámara), y se apunta el marcador veinte veces por
+-- segundo. Al acabar, tu punto de ruta y tu seguimiento quedan como estaban.
+---------------------------------------------------------------------------
+local W_DUR, W_HOLD = 48, 1.2
+local CONTINENTS = { { 0, 1415 }, { 1, 1414 } }   -- Reinos del Este, Kalimdor
+local wRun, wT0, wAcc, wSeq, wIdx, wSwitch, wSaved = false, 0, 0, {}, 0, 0, nil
+
+-- mundo (X norte, Y oeste) -> punto de ruta en el mapa de la zona del continente que lo cubra
+local function waypointAt(X, Y)
+  local M = C_Map
+  if not (M and M.GetMapPosFromWorldPos and UiMapPoint and CreateVector2D) then return nil, "sin api" end
+  for _, c in ipairs(CONTINENTS) do
+    local ok, _, pos = pcall(M.GetMapPosFromWorldPos, c[1], CreateVector2D(X, Y), c[2])
+    if ok and pos and pos.x and pos.x >= 0 and pos.x <= 1 and pos.y >= 0 and pos.y <= 1 then
+      local zone = c[2]
+      local okI, info = pcall(M.GetMapInfoAtPosition, c[2], pos.x, pos.y)
+      if okI and info and info.mapID then zone = info.mapID end
+      local okZ, _, zp = pcall(M.GetMapPosFromWorldPos, c[1], CreateVector2D(X, Y), zone)
+      if not (okZ and zp and zp.x) then zone, zp = c[2], pos end
+      local can = not M.CanSetUserWaypointOnMap or select(2, pcall(M.CanSetUserWaypointOnMap, zone))
+      if not can and zone ~= c[2] then
+        zone, zp = c[2], pos
+        can = not M.CanSetUserWaypointOnMap or select(2, pcall(M.CanSetUserWaypointOnMap, zone))
+      end
+      if can then
+        local okP, pt = pcall(UiMapPoint.CreateFromCoordinates, zone, zp.x, zp.y)
+        if okP and pt then return pt, ("%d:%d:%.5f:%.5f"):format(c[1], zone, zp.x, zp.y) end
+      end
+      return nil, ("%d:%d:no"):format(c[1], zone)
+    end
+  end
+  return nil, "fuera"
+end
+
+local function wRestore()
+  local T, M = C_SuperTrack, C_Map
+  if not wSaved then return end
+  local st = wSaved
+  wSaved = nil
+  if st.wp then pcall(M.SetUserWaypoint, st.wp) else pcall(M.ClearUserWaypoint) end
+  if st.pinKind then pcall(T.SetSuperTrackedMapPin, st.pinKind, st.pinId)
+  elseif st.tracking then pcall(T.SetSuperTrackedUserWaypoint, true)
+  elseif st.quest and st.quest ~= 0 then pcall(T.SetSuperTrackedQuestID, st.quest)
+  else pcall(T.SetSuperTrackedUserWaypoint, false) end
+end
+
+local wDriver = CreateFrame("Frame")
+wDriver:Hide()
+wDriver:SetScript("OnUpdate", function(_, el)
+  if not wRun then return end
+  wAcc = wAcc + (el or 0)
+  if wAcc < C_EVERY then return end
+  wAcc = 0
+  local now = GetTime()
+  if now - wSwitch >= W_HOLD then
+    wIdx = wIdx % #wSeq + 1
+    wSwitch = now
+    local t = wSeq[wIdx]
+    if t.pin then
+      local ok = pcall(C_SuperTrack.SetSuperTrackedMapPin, PIN, t.pin)
+      add(("A;%.2f;%d;%s"):format(now - wT0, t.pin, ok and "1" or "0"))
+    else
+      local pt, how = waypointAt(t.X, t.Y)
+      local okS, okT = false, false
+      if pt then
+        okS = pcall(C_Map.SetUserWaypoint, pt)
+        okT = okS and pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true)
+      end
+      add(("W;%.2f;%.1f;%.1f;%s;%s;%s;%s"):format(now - wT0, t.X, t.Y, how, okS and "1" or "0", okT and "1" or "0",
+        try(C_SuperTrack.IsSuperTrackingUserWaypoint)))
+    end
+  end
+  local nav = C_Navigation and select(2, pcall(C_Navigation.GetFrame)) or nil
+  local N = C_Navigation or {}
+  local t = wSeq[wIdx]
+  add(table.concat({
+    ("%.2f"):format(now - wT0), t.pin and ("p" .. t.pin) or ("w" .. wIdx),
+    method(nav, "IsShown"), method(nav, "GetCenter"),
+    try(N.WasClampedToScreen), try(N.GetTargetState), try(N.GetDistance),
+    try(IsMouselooking), try(GetUnitSpeed, "player"), try(GetCameraZoom),
+  }, ";"))
+  if now - wT0 >= W_DUR then
+    wRun = false
+    wDriver:Hide()
+    wRestore()
+    add(("FIN;%.2f"):format(now - wT0))
+    running = false
+    ns.Print("sonda punto lista (%d líneas): haz /reload para guardarla", #out.lines)
+  end
+end)
+
+function S.StartWaypoint()
+  local T, M = C_SuperTrack, C_Map
+  if not (T and T.SetSuperTrackedUserWaypoint and M and M.SetUserWaypoint and C_Navigation and C_Navigation.GetFrame) then
+    ns.Print("sonda punto: este cliente no tiene puntos de ruta o navegación")
+    return
+  end
+  if ns.Locator and ns.Locator.Stop then pcall(ns.Locator.Stop) end
+  -- dónde cree el motor que estás (o el centro de la instancia)
+  local X, Y, how
+  local Mo = ns.Motor
+  if Mo and Mo._Estimate then
+    local ex, ey = Mo._Estimate()
+    if ex then X, Y, how = -ey, -ex, "motor" end
+  end
+  local anchors, cx, cy = pickAnchors()
+  if not X then X, Y, how = cx, cy, "centro" end
+  -- lo que tenías: tu punto de ruta y lo que seguías
+  local okW, wp = pcall(M.GetUserWaypoint)
+  local kind, id = Call(T.GetSuperTrackedMapPin)
+  wSaved = { wp = okW and wp or nil, tracking = Call(T.IsSuperTrackingUserWaypoint),
+    quest = Call(T.GetSuperTrackedQuestID), pinKind = kind, pinId = id }
+  -- puntos: tu sitio y alrededor a 30 y 60 yd (ocho direcciones), cada uno tras un punto de vuelo
+  local pts = { { X, Y } }
+  for _, r in ipairs({ 30, 60 }) do
+    for k = 0, 7 do
+      local a = k * math.pi / 4
+      pts[#pts + 1] = { X + r * math.cos(a), Y + r * math.sin(a) }
+    end
+  end
+  wSeq = {}
+  for i, p in ipairs(pts) do
+    if anchors[1] then wSeq[#wSeq + 1] = { pin = anchors[(i - 1) % math.min(2, #anchors) + 1].id } end
+    wSeq[#wSeq + 1] = { X = p[1], Y = p[2] }
+  end
+  wT0, wAcc, wIdx, wSwitch = GetTime(), 0, 0, -100
+  out = { t0 = wT0, lines = {}, kind = "punto" }
+  ns.db.sonda = out
+  add(("I;inst=%s;%s=%.1f,%.1f;scr=%sx%s;fov=%s;zoom=%s;wp=%s"):format(tostring(ns.CurrentInstance()), how, X, Y,
+    try(GetScreenWidth), try(GetScreenHeight), try(C_CVar and C_CVar.GetCVar, "cameraFov"), try(GetCameraZoom),
+    okW and wp and "1" or "0"))
+  for _, a in ipairs(anchors) do add(("N;%d;%.2f;%.2f;%.2f"):format(a.id, a.x, a.y, a.z)) end
+  running = true
+  t0 = wT0
+  wRun = true
+  wDriver:Show()
+  ns.Print("sonda punto: 48 s. Quédate QUIETO y sin tocar el ratón; al acabar, /reload.")
 end
