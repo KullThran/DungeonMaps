@@ -828,6 +828,27 @@ local odometer             -- function() -> dx, dy (o nil si no sabe)
 local odoX, odoY           -- lo de este paso
 function M.SetOdometer(fn) odometer = fn end
 
+-- Líneas de la brújula (Brujula.lua): dos puntos de vuelo vistos casi a la vez con la cámara
+-- quieta. Desde el sitio bueno, el rumbo de la cámara que da cada uno es el mismo; desde otro
+-- sitio, el cercano señala hacia otra parte. { norte, oeste, ángulo } de cada ancla, el desvío de
+-- la cámara (detrás de ti) y el error.
+local BEAR_FLOOR = 0.03     -- lo que pesa como mínimo (por si la lectura venía mal)
+local bearQ = {}
+function M.Bearings(p) if #bearQ < 8 then bearQ[#bearQ + 1] = p end end
+local function bearingWeights()
+  for _, b in ipairs(bearQ) do
+    local mX, mY, am, pX, pY, ap, oN, oW, sig = b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9]
+    local k = 1 / (2 * sig * sig)
+    for i = 1, N do
+      local X, Y = -PY[i] + oN, -PX[i] + oW
+      local r = (atan2(mY - Y, mX - X) + am) - (atan2(pY - Y, pX - X) + ap)
+      r = (r + pi) % (2 * pi) - pi
+      PW[i] = PW[i] * (BEAR_FLOOR + (1 - BEAR_FLOOR) * exp(-r * r * k))
+    end
+  end
+  bearQ = {}
+end
+
 local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
   if odoX then
     local len = sqrt(odoX * odoX + odoY * odoY)
@@ -1002,6 +1023,7 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       end
     end
   end
+  if #bearQ > 0 then bearingWeights() end
   local tot, tot2 = 0, 0
   for i = 1, N do
     local w = PW[i]
@@ -1175,6 +1197,10 @@ local function logLine(line)
   l[#l + 1] = line
 end
 local function bit(v) return v == nil and "-" or (v and "1" or "0") end
+-- otras piezas (la brújula) también apuntan en el registro: tipo;t;...
+function M.LogLine(line)
+  if log then logLine((line:gsub("^(%w+);", "%1;" .. ("%.1f"):format(GetTime() - log.t0) .. ";", 1))) end
+end
 
 -- ¿qué devuelve el juego de verdad? (s = secreto, x = error, - = nada, 1 = dato)
 local function probe(fn, ...)
@@ -1608,7 +1634,7 @@ function M.Get()
   end
   dispT = now
   -- rumbo: el del juego si lo da; si no, hacia donde avanza la posición (pantalla -> mundo)
-  local facing = Call(GetPlayerFacing)
+  local facing = Call(GetPlayerFacing) or (ns.Brujula and ns.Brujula.Facing())
   if facing then
     heading = facing
   elseif lastSpeed > 0 and dirX * dirX + dirY * dirY > 1 then

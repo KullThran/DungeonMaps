@@ -1,0 +1,430 @@
+-- Dungeon Maps · Brújula
+--
+-- Dentro de las mazmorras el juego no da ni tu posición ni hacia dónde miras, pero el marcador de
+-- navegación (el que señala lo que sigues) sí se dibuja: el juego lo pone en pantalla justo encima
+-- de su objetivo, visto desde tu cámara. Si el objetivo es un punto de vuelo de posición conocida
+-- (Data\Anchors.lua), dónde sale en pantalla dice hacia dónde mira la cámara con menos de un grado.
+-- Con eso:
+--   · rumbo: con el botón derecho del ratón tu personaje mira a donde la cámara; con tu velocidad
+--     (GetUnitSpeed) y las teclas de andar, el motor sabe el dibujo exacto de tu camino;
+--   · situarte: dos puntos de vuelo leídos casi a la vez, uno lejano y otro cercano, dicen en qué
+--     línea estás (el cercano cambia de dirección al moverte; el lejano casi no).
+-- Solo se miran el marcador y las teclas que pulsas; el marcador sigue oculto.
+
+local ADDON, ns = ...
+local B = {}
+ns.Brujula = B
+
+local Call = ns.Call
+local sqrt, atan2, cos, sin, tan, abs, min, max, pi = math.sqrt, math.atan2, math.cos, math.sin, math.tan,
+  math.abs, math.min, math.max, math.pi
+local rad = math.rad
+
+local PIN = (Enum and Enum.SuperTrackingMapPinType and Enum.SuperTrackingMapPinType.TaxiNode) or 2
+local MIN_DIST = 300        -- yd: más cerca, lo que no se sabe de tu posición tuerce el rumbo
+local FAR = 2500            -- yd: a partir de aquí el ancla casi no depende de dónde estés
+local NEAR = 1600           -- yd: anclas que sirven para situarte
+local SETTLE = 0.04         -- s tras cambiar de ancla (el marcador tarda un fotograma en moverse)
+local FRESH = 0.4           -- s: lectura de la cámara que aún vale
+local CENTER = rad(12)      -- más lejos del centro que esto, se busca un ancla más centrada
+local VIEW = rad(38)        -- anclas que deberían verse en pantalla (la mitad del campo de visión)
+local EDGE = 20             -- px: el juego deja el marcador a 15 del borde cuando se sale
+local TURN_RATE = pi        -- rad/s de giro con el teclado
+local FOLLOW = 0.8          -- s: al andar sin ratón la cámara vuelve detrás de ti
+local PAIR_EVERY = 2        -- s entre lecturas para situarte (más a menudo no ayuda en la simulación)
+local STILL = rad(0.25)     -- la cámara no se ha movido entre dos lecturas del ancla lejana
+local SEEK_REST = 0.5       -- s de descanso tras una vuelta de búsqueda sin suerte
+local RUN = 7               -- yd/s si el juego no da la velocidad (en combate es secreta)
+
+local on = false
+local cx, cy, cz             -- centro de la instancia (mundo) para cuando el motor aún no sabe
+local list = {}              -- anclas { id, x (norte), y (oeste), z }
+local cur, curAt, curFrames  -- ancla seguida, desde cuándo, fotogramas desde el cambio
+local yaw, yawAt, pitch      -- rumbo de la cámara (rad, 0 = norte, antihorario) y su inclinación
+local facing                 -- rumbo del personaje
+local lastNow                -- último paso
+local mode = "seek"          -- seek (buscar un ancla en pantalla) / track / probe (lectura para situarte)
+local seekList, seekI, seekRest = {}, 0, 0
+local main, mainRead         -- ancla de rumbo y su última lectura { a, t }
+local probe, probeRead       -- ancla para situarte y su lectura
+local nextPair, nextLog = 0, 0
+local blocked = false        -- el juego no deja cambiar de objetivo: no se insiste
+local pausedUntil = 0
+local stats = { reads = 0, pairs = 0, seeks = 0 }
+local lastRun = RUN
+
+-- teclas de andar (solo se miran, no se tocan)
+local keys = {}
+local KEYMAP = {
+  MoveForwardStart = { "fwd", true }, MoveForwardStop = { "fwd", false },
+  MoveBackwardStart = { "back", true }, MoveBackwardStop = { "back", false },
+  StrafeLeftStart = { "sl", true }, StrafeLeftStop = { "sl", false },
+  StrafeRightStart = { "sr", true }, StrafeRightStop = { "sr", false },
+  TurnLeftStart = { "tl", true }, TurnLeftStop = { "tl", false },
+  TurnRightStart = { "tr", true }, TurnRightStop = { "tr", false },
+  MoveAndSteerStart = { "steer", true }, MoveAndSteerStop = { "steer", false },
+}
+local hooked = false
+local function hookKeys()
+  if hooked or not hooksecurefunc then return end
+  hooked = true
+  for name, kv in pairs(KEYMAP) do
+    if type(_G[name]) == "function" then
+      pcall(hooksecurefunc, name, function()
+        keys[kv[1]] = kv[2]
+        if kv[2] and (kv[1] == "fwd" or kv[1] == "back") then keys.auto = false end
+      end)
+    end
+  end
+  if type(_G.ToggleAutoRun) == "function" then
+    pcall(hooksecurefunc, "ToggleAutoRun", function() keys.auto = not keys.auto end)
+  end
+end
+
+local function button(b) return Call(IsMouseButtonDown, b) and true or false end
+
+local function wrap(a) return (a + pi) % (2 * pi) - pi end
+
+-- dónde estás (mundo: X norte, Y oeste): lo que dice el motor, o el centro de la instancia
+local function where()
+  local Mo = ns.Motor
+  if Mo and Mo._Estimate then
+    local x, y, z, spread = Mo._Estimate()
+    if x then return -y, -x, z, spread end
+  end
+  return cx, cy, cz, nil
+end
+
+-- la cámara está detrás de ti, a la distancia del zoom (el marcador se ve desde ella)
+local function camera(X, Y)
+  local zoom = tonumber(Call(GetCameraZoom)) or 0
+  if not yaw or zoom <= 0 then return X, Y, 0, 0 end
+  local h = zoom * cos(pitch or 0.4)
+  local oN, oW = -h * cos(yaw), -h * sin(yaw)
+  return X + oN, Y + oW, oN, oW
+end
+
+local function bearing(a, X, Y) return atan2(a.y - Y, a.x - X) end
+
+-- distancia focal de la cámara en puntos de pantalla (campo de visión horizontal)
+local function focal(W)
+  local fov = tonumber(Call(C_CVar and C_CVar.GetCVar, "cameraFov")) or 90
+  if fov < 4 then fov = fov * 180 / pi end
+  if fov < 30 or fov > 150 then fov = 90 end
+  return (W / 2) / tan(rad(fov) / 2)
+end
+
+local function navFrame()
+  if not (C_Navigation and C_Navigation.GetFrame) then return nil end
+  local ok, f = pcall(C_Navigation.GetFrame)
+  if ok and type(f) == "table" then return f end
+  return nil
+end
+
+-- dónde sale el marcador: x, y, ancho, alto (puntos de UIParent) y si el juego lo ha pegado al borde
+local function screen()
+  local nav = navFrame()
+  if not nav then return nil end
+  local shown = Call(nav.IsShown, nav)
+  if shown == false then return nil end
+  local x, y = Call(nav.GetCenter, nav)
+  if type(x) ~= "number" or type(y) ~= "number" then return nil end
+  local W, H = Call(GetScreenWidth), Call(GetScreenHeight)
+  if type(W) ~= "number" or type(H) ~= "number" or W <= 0 or H <= 0 then return nil end
+  local s1 = Call(nav.GetEffectiveScale, nav)
+  local s2 = UIParent and Call(UIParent.GetEffectiveScale, UIParent)
+  if type(s1) == "number" and type(s2) == "number" and s2 > 0 then x, y = x * s1 / s2, y * s1 / s2 end
+  local clamped = Call(C_Navigation.WasClampedToScreen)
+  return x, y, W, H, clamped and true or false
+end
+
+-- ángulo del ancla a la derecha del centro de la cámara (rad), o nil si no se puede saber
+local function offAxis(a, X, Y, Z)
+  local x, y, W, H, clamped = screen()
+  if not x then return nil end
+  local xr, yr = x - W / 2, y - H / 2
+  local f = focal(W)
+  if not clamped then
+    local d = sqrt((a.x - X) ^ 2 + (a.y - Y) ^ 2)
+    local e = (Z and a.z and d > 0) and atan2(a.z - Z, d) or 0
+    pitch = atan2(yr, f) - e
+    return atan2(xr, yr * sin(pitch) + f * cos(pitch)), xr, yr
+  end
+  -- pegado arriba: el horizonte queda por encima de la pantalla, pero la x sigue siendo buena
+  if y >= H - EDGE and x > EDGE and x < W - EDGE then
+    local p = max(pitch or 0, atan2(H / 2, f))
+    return atan2(xr * cos(p), f), xr, yr
+  end
+  return nil
+end
+
+local function track(a, now)
+  if blocked then return false end
+  if not pcall(C_SuperTrack.SetSuperTrackedMapPin, PIN, a.id) then
+    blocked = true
+    return false
+  end
+  cur, curAt, curFrames = a, now, 0
+  return true
+end
+
+-- el ancla más centrada en la vista (lejana para el rumbo; cercana para situarte)
+local function pick(lookYaw, X, Y, near, except)
+  local best, bs
+  for _, a in ipairs(list) do
+    if a ~= except then
+      local d = sqrt((a.x - X) ^ 2 + (a.y - Y) ^ 2)
+      if d >= MIN_DIST and (not near or d <= NEAR) then
+        local off = abs(wrap(bearing(a, X, Y) - lookYaw))
+        if off < VIEW then
+          -- para el rumbo: centrada y lejana; para situarte: cercana y no muy torcida
+          local s = near and (d / NEAR + off / VIEW) or (off + (d < FAR and (FAR - d) / FAR * 0.3 or 0))
+          if not bs or s < bs then best, bs = a, s end
+        end
+      end
+    end
+  end
+  return best
+end
+
+-- una vuelta de búsqueda: anclas repartidas alrededor (la que salga en pantalla dice el rumbo)
+local function buildSeek(X, Y)
+  seekList = {}
+  for k = 0, 7 do
+    local target = -pi + (k + 0.5) * pi / 4
+    local best, bs
+    for _, a in ipairs(list) do
+      local d = sqrt((a.x - X) ^ 2 + (a.y - Y) ^ 2)
+      if d >= MIN_DIST then
+        local off = abs(wrap(bearing(a, X, Y) - target))
+        local s = off + (d < FAR and 0.2 or 0)
+        if off < pi / 6 and (not bs or s < bs) then best, bs = a, s end
+      end
+    end
+    if best then seekList[#seekList + 1] = best end
+  end
+  seekI = 0
+end
+
+-- ¿el juego sigue nuestro ancla? (si sigues otra cosa, se cede un rato)
+local function ours()
+  local kind, id = Call(C_SuperTrack.GetSuperTrackedMapPin)
+  return kind == PIN and cur and id == cur.id
+end
+
+local function readCur(now)
+  local X, Y, Z = where()
+  local CX, CY = camera(X, Y)
+  local a = offAxis(cur, CX, CY, Z)
+  if not a then return nil end
+  stats.reads = stats.reads + 1
+  return a, bearing(cur, CX, CY) + a
+end
+
+-- con el ratón y las teclas, hacia dónde mira el personaje
+local function updateFacing(now, dt)
+  local R, L = button("RightButton"), button("LeftButton")
+  local fresh = yaw and now - yawAt < FRESH
+  if R then
+    -- con el botón derecho el personaje gira con la cámara
+    facing = fresh and yaw or nil
+    return
+  end
+  if facing then
+    local turn = (keys.tl and 1 or 0) - (keys.tr and 1 or 0)
+    facing = wrap(facing + turn * TURN_RATE * dt)
+    -- andando sin ratón la cámara vuelve detrás del personaje
+    local sp = tonumber(Call(GetUnitSpeed, "player")) or 0
+    if not L and turn == 0 and sp > 0.1 and fresh then
+      facing = wrap(facing + wrap(yaw - facing) * min(1, dt / FOLLOW))
+    end
+  elseif fresh and not L then
+    facing = yaw
+  end
+end
+
+-- un paso (cada fotograma, desde el localizador cuando manda el motor propio)
+function B.Step(now)
+  if not on then return end
+  -- sin pasos un rato (mandaban las distancias, o el mapa del juego): el seguimiento ya no es nuestro
+  if lastNow and now - lastNow > 0.3 then cur, mode, seekList, seekI = nil, "seek", {}, 0 end
+  local dt = lastNow and min(now - lastNow, 0.5) or 0
+  lastNow = now
+  if now >= nextLog then
+    nextLog = now + 0.5
+    local Mo = ns.Motor
+    if Mo and Mo.LogLine then
+      Mo.LogLine(("B;%s;%s;%s;%s"):format(mode, yaw and ("%.3f"):format(yaw) or "-",
+        facing and ("%.3f"):format(facing) or "-", cur and cur.id or "-"))
+    end
+  end
+  if now < pausedUntil then updateFacing(now, dt); return end
+  if cur then curFrames = curFrames + 1 end
+  if cur and now - curAt > 0.3 and not ours() then
+    -- sigues otra cosa (una misión...): se deja unos segundos y luego se vuelve
+    pausedUntil, cur, mode = now + 3, nil, "seek"
+    return
+  end
+  local X, Y = where()
+  local settled = cur and now - curAt >= SETTLE and curFrames >= 2
+  if mode == "seek" then
+    if settled then
+      local a, y = readCur(now)
+      if a then
+        yaw, yawAt = y, now
+        main, mainRead = cur, { a = a, t = now }
+        mode = "track"
+      end
+    end
+    if mode == "seek" and (not cur or settled) and now >= seekRest then
+      if seekI >= #seekList then
+        -- una vuelta entera sin suerte (miras al suelo, al cielo, o no hay anclas por ahí): descanso
+        if seekI > 0 then seekRest = now + SEEK_REST end
+        buildSeek(X, Y)
+        stats.seeks = stats.seeks + 1
+      end
+      if now >= seekRest then
+        seekI = seekI + 1
+        if seekList[seekI] then track(seekList[seekI], now) end
+      end
+    end
+  elseif mode == "track" then
+    if settled then
+      local a, y = readCur(now)
+      if not a then
+        mode, seekList, seekI = "seek", {}, 0
+      else
+        local prev = mainRead
+        yaw, yawAt = y, now
+        mainRead = { a = a, t = now }
+        -- ¿hay un ancla más centrada?
+        if abs(a) > CENTER then
+          local b = pick(yaw, X, Y, false)
+          if b and b ~= cur then track(b, now); main = b; mainRead = nil end
+        elseif now >= nextPair and prev and abs(prev.a - a) < STILL then
+          -- la cámara está quieta: una lectura de un ancla cercana para situarte
+          nextPair = now + PAIR_EVERY
+          local p = pick(yaw, X, Y, true, main)
+          if p then
+            probe, probeRead = p, nil
+            if track(p, now) then mode = "probe" end
+          end
+        end
+      end
+    end
+  elseif mode == "probe" then
+    if settled then
+      if cur == probe and not probeRead then
+        local a = readCur(now)
+        probeRead = a and { a = a, t = now } or false
+        track(main, now)
+      elseif cur == main then
+        local a, y = readCur(now)
+        if a then
+          local before = mainRead
+          yaw, yawAt = y, now
+          mainRead = { a = a, t = now }
+          if probeRead and before and abs(before.a - a) < STILL then B.EmitPair(main, (before.a + a) / 2, probe, probeRead.a) end
+          mode = "track"
+        else
+          mode, seekList, seekI = "seek", {}, 0
+        end
+      else
+        mode, seekList, seekI = "seek", {}, 0   -- no se pudo volver al ancla de rumbo
+      end
+    end
+  end
+  updateFacing(now, dt)
+end
+
+-- dos anclas leídas con la cámara quieta: el motor sabe en qué línea estás
+function B.EmitPair(m, am, p, ap)
+  local Mo = ns.Motor
+  if not (Mo and Mo.Bearings) then return end
+  local X, Y = where()
+  local _, _, oN, oW = camera(X, Y)
+  local dP = sqrt((p.x - X) ^ 2 + (p.y - Y) ^ 2)
+  -- error: el píxel casi no cuenta; sí lo que no se sabe de la lente y de dónde está la cámara
+  -- (contado con holgura: en la simulación, más estrecho tira de hipótesis buenas)
+  local sig = rad(0.75) + 0.18 * (abs(am) + abs(ap)) + 18 / max(dP, 100)
+  stats.pairs = stats.pairs + 1
+  Mo.Bearings({ m.x, m.y, am, p.x, p.y, ap, oN, oW, sig })
+  if Mo.LogLine then
+    Mo.LogLine(("B2;%d;%.4f;%d;%.4f;%.4f"):format(m.id, am, p.id, ap, sig))
+  end
+end
+
+-- cuánto te has movido (yd del motor: x este, y sur), o nil si no se sabe hacia dónde
+function B.Odometer(speed, dt)
+  if not on or not dt or dt <= 0 then return nil end
+  if speed and speed > 0.1 then lastRun = speed end
+  if speed == 0 or (speed and speed <= 0.1) then return 0, 0 end
+  local R, L = button("RightButton"), button("LeftButton")
+  local fwd = keys.fwd or keys.auto or keys.steer or (R and L)
+  local sl, sr = keys.sl or (R and keys.tl), keys.sr or (R and keys.tr)
+  local fx = (fwd and 1 or 0) - (keys.back and 1 or 0)
+  local sx = (sl and 1 or 0) - (sr and 1 or 0)
+  if not speed then
+    if fx == 0 and sx == 0 then return nil end
+    speed = lastRun
+  end
+  if not facing then return nil end
+  local rel = (fx == 0 and sx == 0) and 0 or atan2(sx, fx)
+  local d = facing + rel
+  local l = speed * dt
+  return -sin(d) * l, -cos(d) * l
+end
+
+function B.Facing() if on then return facing end end
+function B.Yaw() if on and yaw then return yaw, GetTime() - yawAt end end
+
+function B.Usable()
+  return not blocked and C_SuperTrack and C_SuperTrack.SetSuperTrackedMapPin and navFrame() ~= nil
+    and ns.Anchors and #ns.Anchors >= 4 and true or false
+end
+
+function B.Start(wx, wy, wz)
+  hookKeys()
+  cx, cy, cz = wx or 0, wy or 0, wz or 0
+  list = {}
+  for _, n in ipairs(ns.Anchors or {}) do list[#list + 1] = { id = n[1], x = n[2], y = n[3], z = n[4] } end
+  on = true
+  cur, yaw, yawAt, pitch, facing, lastNow = nil, nil, nil, nil, nil, nil
+  mode, seekList, seekI, seekRest, pausedUntil, nextPair = "seek", {}, 0, 0, 0, 0
+  main, mainRead, probe, probeRead = nil, nil, nil, nil
+  stats = { reads = 0, pairs = 0, seeks = 0 }
+end
+
+function B.Stop() on = false; cur = nil end
+
+-- el localizador dejó el seguimiento (mapa del juego a la vista): hay que volver a apuntar
+function B.Lost() cur, mode, seekList, seekI = nil, "seek", {}, 0 end
+
+function B.Debug()
+  if not on then return "brújula: parada" end
+  return ("brújula: %s, rumbo %s, cámara %s, %d lecturas, %d pares, %d búsquedas%s"):format(mode,
+    facing and ("%.0f°"):format(math.deg(facing) % 360) or "-",
+    yaw and ("%.0f° hace %.1f s"):format(math.deg(yaw) % 360, GetTime() - yawAt) or "-",
+    stats.reads, stats.pairs, stats.seeks, blocked and " (bloqueada)" or "")
+end
+
+-- si el juego no deja cambiar de objetivo (acción bloqueada), no se vuelve a intentar
+local ev = CreateFrame("Frame")
+pcall(ev.RegisterEvent, ev, "ADDON_ACTION_BLOCKED")
+pcall(ev.RegisterEvent, ev, "ADDON_ACTION_FORBIDDEN")
+ev:SetScript("OnEvent", function(_, _, who, what)
+  if who == ADDON and type(what) == "string" and what:find("SuperTrack") then blocked = true end
+end)
+
+-- odómetro del motor: la brújula si sabe; si no, el ping del minimapa (siempre se le pregunta,
+-- para que no se le acumule el camino)
+if ns.Motor and ns.Motor.SetOdometer then
+  local ping = ns.Odometro and ns.Odometro.Step
+  ns.Motor.SetOdometer(function(speed, dt)
+    local pdx, pdy
+    if ping then pdx, pdy = ping(speed, dt) end
+    local dx, dy = B.Odometer(speed, dt)
+    if dx then return dx, dy end
+    return pdx, pdy
+  end)
+end

@@ -41,6 +41,7 @@ Locales.lua
 Util.lua
 Motor.lua
 Odometro.lua
+Brujula.lua
 Sonda.lua
 Locator.lua
 Allies.lua

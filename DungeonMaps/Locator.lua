@@ -66,6 +66,8 @@ local lastGoodAt             -- última medida aceptada (GetTime)
 local lastAnchorAt = 0       -- última vez que se pasó una posición buena al motor propio
 local anchorsOff = false     -- sin distancias en este cliente: solo el motor propio
 local continentScore = {}    -- éxitos - fallos por continente de las anclas
+local compass = false        -- la brújula (Brujula.lua) lleva el seguimiento mientras manda el motor
+local motorRules             -- (más abajo) ¿manda el motor propio?
 
 local driver = CreateFrame("Frame")
 driver:Hide()
@@ -423,6 +425,7 @@ driver:SetScript("OnUpdate", function()
       restoreTracking(saved)
       setMarkerHidden(false)
       current, previous = nil, nil
+      if compass then ns.Brujula.Lost() end
     end
     status, paused = T("paused_map"), true
     return
@@ -434,6 +437,15 @@ driver:SetScript("OnUpdate", function()
     status = T("searching")
   end
   if now < blockedUntil then return end
+  -- sin distancias manda el motor propio: el seguimiento lo lleva la brújula (rumbo y líneas)
+  if compass and motorRules() then
+    local ok, err = pcall(ns.Brujula.Step, now)
+    if not ok then
+      blockedUntil = now + 1
+      if ns.db and ns.db.debug then ns.Print("brújula: %s", tostring(err)) end
+    end
+    return
+  end
   local ok, err = pcall(step, now)
   if not ok then
     blockedUntil = now + 1
@@ -455,18 +467,28 @@ function L.Start(id, map)
   if running then L.Stop() end
   local Mo = ns.Motor
   local motorOn = Mo and Mo.Start(id)
+  local b = map.bounds
+  local cx, cy = ns.ScreenToWorld((b[1] + b[3]) / 2, (b[2] + b[4]) / 2)
+  local Bj = ns.Brujula
+  compass = motorOn and Bj and Bj.Usable() and true or false
+  if compass then Bj.Start(cx, cy, map.zmid or 0) end
   if not L.Available() then
-    -- sin distancias: solo el motor propio (si esta instancia tiene sus datos)
+    -- sin distancias: solo el motor propio (si esta instancia tiene sus datos), con la brújula
     if not motorOn then return false end
     anchorsOff = true
     running, mapID, P, updates, lastGoodAt = true, id, nil, 0, nil
     status, paused = T("motor_calc"), false
+    if compass then
+      byId = {}
+      for _, n in ipairs(ns.Anchors) do byId[n[1]] = true end
+      saved = rememberTracking()
+      setMarkerHidden(true)
+      driver:Show()
+    end
     return true
   end
   anchorsOff = false
   lastGoodAt, lastAnchorAt = nil, 0
-  local b = map.bounds
-  local cx, cy = ns.ScreenToWorld((b[1] + b[3]) / 2, (b[2] + b[4]) / 2)
   local spread = max(b[3] - b[1], b[4] - b[2]) / 2 + 50
   resetFilter(cx, cy, map.zmid or 0, spread)
   byId = {}
@@ -491,8 +513,10 @@ function L.Stop()
   running, mapID = false, nil
   holding = false
   if ns.Motor then ns.Motor.Stop() end
+  if compass then ns.Brujula.Stop() end
   driver:Hide()
-  if anchorsOff then anchorsOff = false; status = T("stopped"); return end
+  if anchorsOff and not compass then anchorsOff = false; status = T("stopped"); return end
+  anchorsOff, compass = false, false
   restoreTracking(saved)
   saved = nil
   setMarkerHidden(false)
@@ -510,7 +534,7 @@ end
 -- Devuelve x, y (pantalla, yardas), z, rumbo (rad, 0 = norte, antihorario), sigma, fiable
 -- ¿manda el motor propio? Cuando las distancias no han dado nada en unos segundos (dentro de
 -- las mazmorras el juego ya no las da) y la instancia tiene sus datos.
-local function motorRules()
+motorRules = function()
   local Mo = ns.Motor
   if not (Mo and Mo.IsRunning()) then return false end
   return anchorsOff or not lastGoodAt or GetTime() - lastGoodAt > 5
@@ -592,5 +616,6 @@ function L.Debug()
   local line = T("debug_line",
     alive, #active, #pool, updates, rejects, P and sigmaH() or -1)
   if ns.Motor and ns.Motor.IsRunning() then line = line .. "\n" .. ns.Motor.Debug() end
+  if compass then line = line .. "\n" .. ns.Brujula.Debug() end
   return line
 end
