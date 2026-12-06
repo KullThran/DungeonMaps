@@ -23,10 +23,10 @@ local rad = math.rad
 local PIN = (Enum and Enum.SuperTrackingMapPinType and Enum.SuperTrackingMapPinType.TaxiNode) or 2
 local MIN_DIST = 300        -- yd: más cerca, lo que no se sabe de tu posición tuerce el rumbo
 local FAR = 2500            -- yd: a partir de aquí el ancla casi no depende de dónde estés
-local NEAR = 1600           -- yd: anclas que sirven para situarte
+local NEAR = 2500           -- yd: anclas que sirven para situarte
 local SETTLE = 0.04         -- s tras cambiar de ancla (el marcador tarda un fotograma en moverse)
 local FRESH = 0.4           -- s: lectura de la cámara que aún vale
-local CENTER = rad(12)      -- más lejos del centro que esto, se busca un ancla más centrada
+local CENTER = rad(28)      -- más lejos del centro que esto, se busca otra ancla en cada lectura
 local VIEW = rad(38)        -- anclas que deberían verse en pantalla (la mitad del campo de visión)
 local EDGE = 20             -- px: el juego deja el marcador a 15 del borde cuando se sale
 local TURN_RATE = pi        -- rad/s de giro con el teclado
@@ -47,7 +47,7 @@ local mode = "seek"          -- seek (buscar un ancla en pantalla) / track / pro
 local seekList, seekI, seekRest = {}, 0, 0
 local main, mainRead         -- ancla de rumbo y su última lectura { a, t }
 local probe, probeRead       -- ancla para situarte y su lectura
-local nextPair, nextLog = 0, 0
+local nextPair, nextLog, nextBetter = 0, 0, 0
 local blocked = false        -- el juego no deja cambiar de objetivo: no se insiste
 local pausedUntil = 0
 local stats = { reads = 0, pairs = 0, seeks = 0 }
@@ -105,6 +105,12 @@ local function camera(X, Y)
 end
 
 local function bearing(a, X, Y) return atan2(a.y - Y, a.x - X) end
+
+-- una línea en el registro del motor (para estudiar luego qué pasó en el juego)
+local function log(fmt, ...)
+  local Mo = ns.Motor
+  if Mo and Mo.LogLine then Mo.LogLine(fmt:format(...)) end
+end
 
 -- distancia focal de la cámara en puntos de pantalla (campo de visión horizontal)
 local function focal(W)
@@ -169,8 +175,9 @@ local function track(a, now)
 end
 
 -- el ancla más centrada en la vista (lejana para el rumbo; cercana para situarte)
-local function pick(lookYaw, X, Y, near, except)
+local function pick(lookYaw, X, Y, near, except, posErr)
   local best, bs
+  posErr = max(posErr or 200, 15)
   for _, a in ipairs(list) do
     if a ~= except then
       local d = sqrt((a.x - X) ^ 2 + (a.y - Y) ^ 2)
@@ -178,7 +185,9 @@ local function pick(lookYaw, X, Y, near, except)
         local off = abs(wrap(bearing(a, X, Y) - lookYaw))
         if off < VIEW then
           -- para el rumbo: centrada y lejana; para situarte: cercana y no muy torcida
-          local s = near and (d / NEAR + off / VIEW) or (off + (d < FAR and (FAR - d) / FAR * 0.3 or 0))
+          -- (lo que no se sabe de tu posición tuerce el rumbo de un ancla cercana: posErr / d rad)
+          -- (el desvío del centro solo cuenta por lo que no se sabe de la lente, un 10 %)
+          local s = near and (d / NEAR + off / VIEW) or (0.1 * off + posErr / d)
           if not bs or s < bs then best, bs = a, s end
         end
       end
@@ -265,7 +274,7 @@ function B.Step(now)
     pausedUntil, cur, mode = now + 3, nil, "seek"
     return
   end
-  local X, Y = where()
+  local X, Y, _, posErr = where()
   local settled = cur and now - curAt >= SETTLE and curFrames >= 2
   if mode == "seek" then
     if settled then
@@ -298,13 +307,19 @@ function B.Step(now)
         yaw, yawAt = y, now
         mainRead = { a = a, t = now }
         -- ¿hay un ancla más centrada?
-        if abs(a) > CENTER then
-          local b = pick(yaw, X, Y, false)
-          if b and b ~= cur then track(b, now); main = b; mainRead = nil end
+        local b
+        if abs(a) > CENTER or now >= nextBetter then
+          nextBetter = now + 1
+          b = pick(yaw, X, Y, false, nil, posErr)
+        end
+        if b and b ~= cur then
+          -- más centrada, o (cada poco) una que dependa menos de dónde estás
+          log("BM;%d;%.4f;%d", cur.id, a, b.id)
+          track(b, now); main = b; mainRead = nil
         elseif now >= nextPair and prev and abs(prev.a - a) < STILL then
           -- la cámara está quieta: una lectura de un ancla cercana para situarte
           nextPair = now + PAIR_EVERY
-          local p = pick(yaw, X, Y, true, main)
+          local p = pick(yaw, X, Y, true, main, posErr)
           if p then
             probe, probeRead = p, nil
             if track(p, now) then mode = "probe" end
@@ -317,6 +332,7 @@ function B.Step(now)
       if cur == probe and not probeRead then
         local a = readCur(now)
         probeRead = a and { a = a, t = now } or false
+        if not a then log("BP;%d;-", probe.id) end
         track(main, now)
       elseif cur == main then
         local a, y = readCur(now)
@@ -324,7 +340,11 @@ function B.Step(now)
           local before = mainRead
           yaw, yawAt = y, now
           mainRead = { a = a, t = now }
-          if probeRead and before and abs(before.a - a) < STILL then B.EmitPair(main, (before.a + a) / 2, probe, probeRead.a) end
+          if probeRead and before and abs(before.a - a) < STILL then
+            B.EmitPair(main, (before.a + a) / 2, probe, probeRead.a)
+          elseif probeRead then
+            log("BP;%d;%.4f;%.4f;%.4f", probe.id, probeRead.a, before and before.a or 0, a)
+          end
           mode = "track"
         else
           mode, seekList, seekI = "seek", {}, 0
