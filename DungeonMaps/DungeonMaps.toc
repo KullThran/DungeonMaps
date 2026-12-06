@@ -65,6 +65,7 @@ Maqueta.lua
 Zones.lua
 MinimapLayer.lua
 WorldMapLayer.lua
+MinimapaEnMapa.lua
 Atlas.lua
 Tiers.lua
 Options.lua

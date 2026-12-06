@@ -469,6 +469,21 @@ function L.Floor(z, fixed)
   return floorZ
 end
 
+-- Tu sitio puesto a mano (el plano encajado con el minimapa del juego): el motor propio pone ahí
+-- todas sus hipótesis, en el suelo de la planta que se ve
+function L.SetHere(x, y, z)
+  local Mo = ns.Motor
+  if not (Mo and Mo.IsRunning() and x and y) then return end
+  z = z or floorZ or select(3, Mo._Estimate()) or 0
+  local h
+  for _, dz in ipairs({ 0, -4, 4, -8, 8, -12, 12, -16, 16, -24, 24, -32, 32 }) do
+    h = Mo.FloorAt(x, y, z + dz, 3, 3)
+    if h then break end
+  end
+  Mo.Anchor(x, y, h or z, 3, true)
+  if Mo.LogLine then Mo.LogLine(("MAN;%.1f;%.1f;%.1f"):format(x, y, h or z)) end
+end
+
 function L.Start(id, map)
   floorZ = nil
   if not map then return false end
