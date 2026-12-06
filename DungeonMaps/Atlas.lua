@@ -1484,7 +1484,7 @@ function A.Redraw()
 
   if live and fixed then
     if follow then canvas.ox, canvas.oy = x, y; maq.ox, maq.oy, maq.oz = x, y, z end
-    canvas.zFilter = (ns.db.floors ~= "all") and z or nil
+    canvas.zFilter = (ns.db.floors ~= "all") and ns.Locator.Floor(z, fixed) or nil
     maq.zFilter = canvas.zFilter
     if ns.db.trail ~= false then
       if not lastTrailX or (x - lastTrailX) ^ 2 + (y - lastTrailY) ^ 2 > 9 then
@@ -1497,8 +1497,9 @@ function A.Redraw()
     local name = (sub and sub ~= "") and sub or roomName(canvas.map, x, y, z)
     mapSub:SetText(((name and name ~= "") and (name .. "  ·  ") or "") .. ns.Locator.Status())
   else
-    canvas.zFilter = nil
-    maq.zFilter = nil
+    -- dudando: la planta de la última posición segura (fuera de la instancia, todas)
+    canvas.zFilter = (live and ns.db.floors ~= "all") and ns.Locator.Floor() or nil
+    maq.zFilter = canvas.zFilter
     if live then
       mapSub:SetText(ns.Locator.IsRunning() and ns.Locator.Status() or T("locator_off"))
     else

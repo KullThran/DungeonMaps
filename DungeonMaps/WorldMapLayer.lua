@@ -288,7 +288,7 @@ function W.OnUpdate()
   end
 
   if fixed and follow then canvas.ox, canvas.oy = x, y end
-  canvas.zFilter = (fixed and ns.db.floors ~= "all") and z or nil
+  canvas.zFilter = (ns.db.floors ~= "all") and ns.Locator.Floor(z, fixed) or nil
   canvas:Layout()
   if fixed then ns.ZoneLayer.Draw("world", canvas, x, y, z) else ns.ZoneLayer.Draw("world", canvas) end
   ns.Bosses.Draw("world", overlay, canvas, 3)
@@ -364,6 +364,7 @@ end
 function W.RefreshLabels() updateButtons() end
 
 -- ¿La planta tapa el mapa del juego? (el localizador no mide con los pines del juego a la vista)
+function W._Canvas() return canvas end
 function W.Covering() return overlay and overlay:IsShown() or false end
 
 -- aparta el plano de la mazmorra para ver el mapa del juego (como el botón "mundo"); con temp

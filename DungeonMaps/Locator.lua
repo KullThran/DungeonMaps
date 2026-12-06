@@ -461,7 +461,16 @@ function L.Available()
     and ns.Anchors and #ns.Anchors >= 4 and true or false
 end
 
+-- planta que enseñan los mapas: la de la última posición segura. Si el motor duda un momento no
+-- se quita el filtro (saldrían todas las plantas de la instancia y la de arriba taparía la tuya).
+local floorZ
+function L.Floor(z, fixed)
+  if fixed and z then floorZ = z end
+  return floorZ
+end
+
 function L.Start(id, map)
+  floorZ = nil
   if not map then return false end
   if running and mapID == id then return true end
   if running then L.Stop() end

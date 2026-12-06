@@ -844,14 +844,21 @@ end
 -- Un par dice en qué línea estás aunque ninguna hipótesis esté en ella (tras un /reload, o si el
 -- motor se fue lejos): se traen unas pocas a la línea, de todo el suelo (de tu subzona si se sabe),
 -- y lo demás (otros pares, los enemigos) decide en qué punto de ella.
+local BEAR_AGREE = 0.25     -- con más de este peso a menos de 2 errores del par, el par ya cuadra
 local function bearingInject(sub)
   local name = sub and knownName[sub] and sub or nil
-  local wmean = 0
-  for i = 1, N do wmean = wmean + PW[i] end
-  wmean = max(wmean / N, 1e-3)
+  local wsum = 0
+  for i = 1, N do wsum = wsum + PW[i] end
+  local wmean = max(wsum / N, 1e-3)
   for _, b in ipairs(bearQ) do
     local k = 1 / (2 * b[9] * b[9])
-    for _ = 1, floor(N * BEAR_INJECT) do
+    -- solo si el par lleva la contraria a lo que cree el motor: si ya cuadra, sembrar por toda su
+    -- franja (ancha si el marcador está lejos del centro) solo trae hipótesis a salas vacías
+    local lim, fit = 2 * b[9], 0
+    for i = 1, N do
+      if abs(bearResid(b, -PY[i] + b[7], -PX[i] + b[8])) < lim then fit = fit + PW[i] end
+    end
+    for _ = 1, (fit < wsum * BEAR_AGREE) and floor(N * BEAR_INJECT) or 0 do
       for _ = 1, BEAR_TRIES do
         local x, y, z, a = randomCell(name)
         if not x then break end
