@@ -44,6 +44,12 @@ local ALIVE_RATE = 0.1     -- ... y se va ajustando a ese paso
 local ALIVE_MIN = 0.2
 local NOT_FRESH_ALIVE = 0.6 -- sin entrar por la puerta (un /reload dentro) no se sabe cuántos quedan
 local LOST = 1e-6         -- media de peso por debajo de la cual el motor se da por perdido
+-- ... pero si iba seguro (dispersión menor que esto), lo que ves y no cuadra se deja pasar un rato:
+-- en La Masacre (2026-12-06) iba clavado por el pasillo, asomaron 4 élites que ahí no cuadraban y
+-- se dio por perdido de golpe: repartió las hipótesis por toda la mazmorra y saltó 270 yd
+local LOST_SURE = 40
+local LOST_PATIENCE = 12   -- s seguidos sin que nada cuadre para darse por perdido igualmente
+local lostT = 0
 local INJECT_TRIES = 10   -- intentos por hipótesis nueva
 local INJECT = 0.05        -- parte de hipótesis nuevas alrededor de lo que ves
 -- ... y si el odómetro (la brújula) dice cómo te mueves: ninguna. En una mazmorra llena de enemigos
@@ -831,6 +837,9 @@ local ODO_SCALE, ODO_ROT, ODO_JIT = 0.03, 0.03, 0.15
 local ODO_GAP, ODO_OFF = 4, 0.8  -- yd fuera del suelo que se perdonan, y lo que pesa cada paso así
 local POFF = {}             -- yd seguidas de cada hipótesis fuera del suelo
 local odometer             -- function() -> dx, dy (o nil si no sabe)
+local odoSumX, odoSumY, odoSeen = 0, 0, false
+local odoAt = -1e9           -- cuándo dio el odómetro su última lectura
+local ODO_HOLD = 120         -- s tras ella en que, sin moverte, se da por buena "no te has movido"
 local odoX, odoY           -- lo de este paso
 function M.SetOdometer(fn) odometer = fn end
 
@@ -1009,7 +1018,9 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
     -- hipótesis casi en el mismo sitio (misma casilla de 2 yd y altura) comparten la cuenta
     -- (sin nombres, solo si además llevan la misma lista de muertos)
     local memos = {}
+    local W0, tw = {}, 0
     for i = 1, N do
+      W0[i] = PW[i]
       local key = ((floor(PX[i] / 2) + 8192) * 16384 + floor(PY[i] / 2) + 8192) * 128 + floor(PZ[i] / 3) % 128
       local ks = anon and PK[i] or NOKILL
       local memo = memos[ks]
@@ -1020,16 +1031,29 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
         memo[key] = l
       end
       PW[i] = PW[i] * l
+      tw = tw + PW[i]
+    end
+    -- nada cuadra con lo que ves: si el sitio era seguro, esta lectura no cuenta (enemigos que se
+    -- han movido, que faltan en los datos...); si sigue así LOST_PATIENCE s, sí te has perdido
+    local ignored = false
+    if tw < N * LOST then
+      if spread and spread < LOST_SURE and lostT < LOST_PATIENCE then
+        lostT = lostT + dt
+        ignored = true
+        for i = 1, N do PW[i] = W0[i] end
+      end
+    else
+      lostT = 0
     end
     -- recolocarse: unas pocas hipótesis nuevas alrededor de donde aparece lo que ves, que
     -- cuadren con TODO lo que ves (si no, en mazmorras con cien enemigos iguales se iría a otro)
     local usable = {}
-    for _, o in ipairs(obs) do
+    for _, o in ipairs(ignored and {} or obs) do
       if mobs.byNpc[o[1]] then usable[#usable + 1] = o end
     end
     -- sin nombres: alrededor de cualquier sitio de enemigo vivo, a la distancia de lo que ves
     local anyList
-    if anon and anon.n > 0 then
+    if anon and anon.n > 0 and not ignored then
       local o = obs[random(1, #obs)]
       anyList = {}
       for j = 1, mobs.n do
@@ -1471,7 +1495,18 @@ local function tick(dt)
   odoX, odoY = nil, nil
   if odometer then
     local ok, dx, dy = pcall(odometer, known and speed or nil, dt)
-    if ok and type(dx) == "number" and type(dy) == "number" then odoX, odoY = dx, dy end
+    if ok and type(dx) == "number" and type(dy) == "number" then
+      odoX, odoY = dx, dy
+      odoAt = GetTime()
+    elseif not isMoving and GetTime() - odoAt < ODO_HOLD then
+      -- quieto (en combate el juego no da la velocidad y el odómetro no sabe): no te has movido.
+      -- Si no, vuelve a sembrar alrededor de los enemigos y en La Masacre (élites 59-60 por todas
+      -- partes) el mapa saltaba de sala en sala mientras peleabas sin moverte
+      odoX, odoY = 0, 0
+    end
+    if odoX then
+      odoSumX, odoSumY, odoSeen = odoSumX + odoX, odoSumY + odoY, true
+    end
   end
   stepFilter(dt, isMoving, lastSpeed, sub, obs, plates, Call(IsFalling) and true or false, lastSeenN == 0)
   if obs then
@@ -1479,6 +1514,11 @@ local function tick(dt)
     if plates then learnAlive(obs) end
     if spread and spread < TRAIL_SPREAD then markTrail(estX, estY) end
     if log then
+      -- lo que dijo el odómetro desde la línea anterior (para repetir la partida con él)
+      if odoSeen then
+        logLine(("O;%.1f;%.2f;%.2f"):format(GetTime() - log.t0, odoSumX, odoSumY))
+        odoSumX, odoSumY, odoSeen = 0, 0, false
+      end
       local sp = Call(GetUnitSpeed, "player")
       logLine(("%.1f;%s;%s;%s;%s;%.1f,%.1f,%.2f,%.0f;%s"):format(GetTime() - log.t0, isMoving and 1 or 0,
         type(sp) == "number" and ("%.1f"):format(sp) or "-", sub, plates and 1 or 0,
@@ -1624,6 +1664,7 @@ function M.Start(id, fresh)
     spreadAll(knownName[sub] and sub or nil)
   end
   estX, estY, estZ, spread, share = nil, nil, nil, nil, nil
+  lostT, odoAt = 0, -1e9
   estimate()
   dispX, dispY, dispT, dirX, dirY, heading = nil, nil, nil, 0, 0, nil
   acc, obsAcc = 0, OBS_EVERY

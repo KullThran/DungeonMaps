@@ -416,7 +416,7 @@ function B.EmitPair(m, am, p, ap, extra)
   stats.pairs = stats.pairs + 1
   Mo.Bearings({ m.x, m.y, am, p.x, p.y, ap, oN, oW, sig })
   if Mo.LogLine then
-    Mo.LogLine(("B2;%d;%.4f;%d;%.4f;%.4f"):format(m.id, am, p.id, ap, sig))
+    Mo.LogLine(("B2;%d;%.4f;%d;%.4f;%.4f;%.2f;%.2f"):format(m.id, am, p.id, ap, sig, oN, oW))
   end
 end
 
