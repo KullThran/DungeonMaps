@@ -8,6 +8,8 @@
 --   · el nombre de la subzona en la que estás,
 --   · las barras de nombre de los enemigos: quién es (su número de criatura) y si está a menos
 --     de 28 yd o más lejos, y también quién NO sale y debería salir si estuvieras en un sitio.
+--   · fuera de combate, a qué franja de yardas está cada enemigo: si queda al alcance de objetos
+--     de uso de 5, 8, 10... 45 yd (C_Item.IsItemInRange), como medir distancias a sitios conocidos.
 -- Es un filtro de partículas: cientos de hipótesis de dónde estás que caminan contigo por el
 -- suelo, chocan con las paredes y pierden peso cuando lo que ves no cuadra con ellas.
 
@@ -272,6 +274,7 @@ local aliveQ = 1           -- parte de los enemigos que sigue en pie (los muerto
 local deadGuid = {}       -- GUID de los que ya se contaron muertos
 local zoneUid             -- copia de la mazmorra (de los GUID): en otra copia, todos vivos otra vez
 local lastSub = ""
+local lastAnon, lastPlates   -- lo último que se vio (para las pruebas)
 
 local function gauss()
   local u = random()
@@ -433,7 +436,21 @@ end
 -- Cuánto cuadra estar en (px, py, pz) con lo que se ve: 1 si todo cuadra, menos por cada
 -- enemigo visto que no puede estar a esa distancia y por cada vivo que debería verse y no se ve
 -- distancia² de (px, py, pz) a la ruta de patrulla { x, y, z, ... } (tramos rectos)
+local PATH_FAR = 60        -- yd: más allá del recuadro de la ruta no se mide tramo a tramo
 local function pathDist2(path, px, py, pz)
+  local x0 = path.x0
+  if not x0 then
+    local a, b, c, d = math.huge, -math.huge, math.huge, -math.huge
+    for k = 1, #path - 2, 3 do
+      a, b, c, d = min(a, path[k]), max(b, path[k]), min(c, path[k + 1]), max(d, path[k + 1])
+    end
+    path.x0, path.x1, path.y0, path.y1 = a, b, c, d
+    x0 = a
+  end
+  -- lejos del recuadro: basta con la distancia a él (siempre menor o igual que la de verdad)
+  local ox = max(x0 - px, px - path.x1, 0)
+  local oy = max(path.y0 - py, py - path.y1, 0)
+  if ox > PATH_FAR or oy > PATH_FAR then return ox * ox + oy * oy end
   local best = math.huge
   for k = 1, #path - 5, 3 do
     local ax, ay, az, bx, by, bz = path[k], path[k + 1], path[k + 2], path[k + 3], path[k + 4], path[k + 5]
@@ -473,6 +490,33 @@ end
 local powerSeen = {}
 local function powerOn() return powerSeen[0] and powerSeen[1] end
 
+-- Anillos de distancia: C_Item.IsItemInRange(objeto, unidad) dice si un enemigo está al alcance
+-- de un objeto de uso (una red, un rayo...). No hace falta llevarlo encima, basta con que el
+-- juego lo conozca. Con objetos de alcances distintos cada barra queda en una franja de yardas
+-- [lo, hi], y cada franja es un círculo alrededor de un sitio de enemigo: como medir distancias.
+-- (Objetos de los datos de la build: los que se usan sobre un enemigo, uno o dos por alcance.)
+local RING_ITEMS = {
+  { 5, 8149, 3912, 16114 }, { 8, 260829 }, { 10, 9606, 17626, 9618 }, { 15, 4559, 275347 },
+  { 20, 10645, 1191, 4388 }, { 25, 13289, 274414 }, { 30, 835, 7734 }, { 35, 18904, 1399 },
+  { 40, 8348, 4945 }, { 45, 221316 },
+}
+local ringItem = {}        -- alcance -> objeto que contesta
+local RT = { NEAR }        -- umbrales en uso (yd), de menor a mayor: los anillos y NEAR
+local function rebuildRT()
+  RT = { NEAR }
+  for _, g in ipairs(RING_ITEMS) do
+    if ringItem[g[1]] and g[1] < RANGE and g[1] ~= NEAR then RT[#RT + 1] = g[1] end
+  end
+  table.sort(RT)
+end
+-- franja de una lectura: la de los anillos (o[7], o[8]) o, sin ellos, la de NEAR
+local function obsBand(o)
+  if o[7] then return o[7], o[8] end
+  if o[2] == nil then return 0, RANGE end
+  if o[2] then return 0, NEAR end
+  return NEAR, RANGE
+end
+
 -- ¿puede ser el enemigo del sitio j uno de ese nivel, élite y energía? (nil: no se sabe;
 -- nivel -1: calavera; ma: 1 maná, 0 otra)
 local function fitsKind(j, lvl, el, ma)
@@ -495,10 +539,30 @@ end
 local function anonLikelihood(px, py, pz, anon, plates, killed)
   local X, Y, Z, SD = mobs.X, mobs.Y, mobs.Z, mobs.D
   local alive, buckets, members = mobs.alive, mobs.buckets, mobs.members
-  local sure, can, nearSure, nearCan = 0, 0, 0, 0
+  local sure, can = 0, 0
   local kinds, nk = anon.kinds, #anon.kinds
   local canK, uncovered = {}, 0
   for q = 1, nk do canK[q] = 0 end
+  -- por anillo: sitios que pueden estar dentro, fuera, y los que tendrías dentro seguro
+  local rt, nr = anon.rt, #anon.rt
+  local canIn, canOut, sureIn = {}, {}, {}
+  for k = 1, nr do canIn[k], canOut[k], sureIn[k] = 0, 0, 0 end
+  -- casillas (franja y clase de lo que ves): cuántos sitios de esa clase pueden estar a esa distancia
+  local cells, nc = anon.cells, #anon.cells
+  local canC, fq = {}, {}
+  local fc = anon.fc       -- clase -> sitio -> cabe (se guarda durante esta lectura)
+  if not fc then
+    fc = {}
+    for q = 1, nk do fc[q] = {} end
+    anon.fc = fc
+  end
+  for c = 1, nc do canC[c] = 0 end
+  local function countCells(dlo, dhi)
+    for c = 1, nc do
+      local cc = cells[c]
+      if dhi >= cc[1] and dlo <= cc[2] and (not cc[3] or fq[cc[3]]) then canC[c] = canC[c] + 1 end
+    end
+  end
   local bx, by = floor(px / BUCKET), floor(py / BUCKET)
   for gx = bx - 1, bx + 1 do
     for gy = by - 1, by + 1 do
@@ -521,19 +585,31 @@ local function anonLikelihood(px, py, pz, anon, plates, killed)
               can = can + 1
               local covered = false
               for q = 1, nk do
-                local kq = kinds[q]
-                if spotFits(j, kq[1], kq[2], kq[4]) then canK[q] = canK[q] + 1; covered = true end
+                local ok = fc[q][j]
+                if ok == nil then
+                  local kq = kinds[q]
+                  ok = spotFits(j, kq[1], kq[2], kq[4])
+                  fc[q][j] = ok
+                end
+                fq[q] = ok
+                if ok then canK[q] = canK[q] + 1; covered = true end
               end
               -- un enemigo de cualquier clase que te persigue puede venir de aquí
               if not covered and anon.chase > 0 and nk == 0 then covered = true end
-              r = NEAR + sd + 3
-              if d2 <= r * r then nearCan = nearCan + 1 end
+              local d = sqrt(d2)
+              countCells(d - sd - 3, d + sd + 3)
+              for q = 1, nr do
+                local t = rt[q]
+                if d <= t + sd + 3 then canIn[q] = canIn[q] + 1 end
+                if d >= t - sd - 3 then canOut[q] = canOut[q] + 1 end
+              end
               r = RANGE - sd - NEG_MARGIN
               if r > 0 and d2 <= r * r then
                 sure = sure + life * aliveQ
                 if not covered then uncovered = uncovered + life * aliveQ end
-                r = NEAR - sd - NEG_MARGIN
-                if r > 0 and d2 <= r * r then nearSure = nearSure + life * aliveQ end
+                for q = 1, nr do
+                  if d <= rt[q] - sd - NEG_MARGIN then sureIn[q] = sureIn[q] + life * aliveQ end
+                end
               end
             end
           end
@@ -557,29 +633,57 @@ local function anonLikelihood(px, py, pz, anon, plates, killed)
       if d2 <= r * r then
         can = can + 1
         for q = 1, nk do
-          local kq = kinds[q]
-          if spotFits(j, kq[1], kq[2], kq[4]) then canK[q] = canK[q] + 1 end
+          local ok = fc[q][j]
+          if ok == nil then
+            local kq = kinds[q]
+            ok = spotFits(j, kq[1], kq[2], kq[4])
+            fc[q][j] = ok
+          end
+          fq[q] = ok
+          if ok then canK[q] = canK[q] + 1 end
         end
-        r = NEAR + 3
-        if d2 <= r * r then nearCan = nearCan + 1 end
+        local d = sqrt(d2)
+        countCells(d - 3, RANGE)
+        for q = 1, nr do
+          if d <= rt[q] + 3 then canIn[q] = canIn[q] + 1 end
+          canOut[q] = canOut[q] + 1       -- su ruta puede llevarlo lejos
+        end
       end
     end
   end
   local f = 1
   local free = anon.n - anon.chase
   if free > can then f = f * W_OBS ^ (free - can) end
-  if anon.near > nearCan then f = f * W_OBS ^ (anon.near - nearCan) end
   for q = 1, nk do
     local c = kinds[q][3]
     if c > canK[q] then f = f * W_OBS ^ (c - canK[q]) end
   end
+  -- anillos: lo que ves dentro (o fuera) de cada uno tiene que caber en los sitios que pueden
+  -- estar ahí; se cuenta el anillo que peor cuadra, no la suma (miden casi lo mismo)
+  local miss, neg = 0, 0
+  local inn, out, maybe = anon.inn, anon.out, anon.maybe
+  for q = 1, nr do
+    local m = inn[q] - canIn[q]
+    if m > miss then miss = m end
+    m = out[q] - canOut[q]
+    if m > miss then miss = m end
+    m = sureIn[q] - maybe[q] - anon.chase
+    if m > neg then neg = m end
+  end
+  -- cada casilla por separado: cada enemigo que ves en su franja necesita un sitio a esa distancia
+  local cm = 0
+  for c = 1, nc do
+    local m = cells[c][4] - canC[c]
+    if m > 0 then cm = cm + m end
+  end
+  if cm > miss then miss = cm end
+  if miss > 0 then f = f * W_OBS ^ miss end
   if plates then
     local m = max(sure - anon.n, uncovered)
     if m > 0 then f = f * NEG_BASE ^ min(m, NEG_MAX) end
-    m = nearSure - anon.near - anon.chase
-    if m > 0 then f = f * NEG_BASE ^ min(m, NEG_MAX) end
+    if neg > 0 then f = f * NEG_BASE ^ min(neg, NEG_MAX) end
   end
-  return f
+  return f, free - can, miss, max(sure - anon.n, uncovered), neg
 end
 
 local function likelihood(px, py, pz, groups, seen, plates, anon, killed)
@@ -748,9 +852,24 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
     -- si alguno llega sin nombre se cuentan todos sin nombre (no se mezclan las dos cuentas)
     local anon
     for _, o in ipairs(obs) do
-      if o[1] == 0 then anon = { n = 0, near = 0 }; break end
+      if o[1] == 0 then anon = { n = 0, rt = RT, inn = {}, out = {}, maybe = {} }; break end
     end
+    lastAnon, lastPlates = anon, plates
     if anon then
+      -- por anillo: los que están dentro seguro, fuera seguro, y los que pueden estar dentro
+      -- (los que te persiguen no están en su sitio: solo cuentan como 'pueden')
+      for q = 1, #RT do
+        local t, a, b, c = RT[q], 0, 0, 0
+        for _, o in ipairs(obs) do
+          local lo, hi = obsBand(o)
+          if not o[6] then
+            if hi <= t then a = a + 1 end
+            if lo >= t then b = b + 1 end
+            if lo < t then c = c + 1 end
+          end
+        end
+        anon.inn[q], anon.out[q], anon.maybe[q] = a, b, c
+      end
       -- por nivel y élite: { nivel, élite, cuántos }
       -- los que están en combate (te persiguen) no están en su sitio: cuentan para tapar huecos,
       -- pero no se buscan alrededor de la hipótesis
@@ -758,14 +877,27 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       anon.kinds, anon.chase = {}, 0
       for _, o in ipairs(obs) do
         anon.n = anon.n + 1
-        if o[6] then anon.chase = anon.chase + 1
-        elseif o[2] then anon.near = anon.near + 1 end
+        if o[6] then anon.chase = anon.chase + 1 end
         if o[3] or o[4] ~= nil or o[5] ~= nil then
           local key = tostring(o[3]) .. ":" .. tostring(o[4]) .. ":" .. tostring(o[5])
           local kq = byKind[key]
           if not kq then kq = { o[3], o[4], 0, o[5], 0 }; byKind[key] = kq; anon.kinds[#anon.kinds + 1] = kq end
           kq[5] = kq[5] + 1
           if not o[6] then kq[3] = kq[3] + 1 end
+          o.kq = #anon.kinds
+          for q = 1, #anon.kinds do if anon.kinds[q] == kq then o.kq = q end end
+        end
+      end
+      -- casillas: { desde, hasta, clase, cuántos } de los que no te persiguen
+      local byCell = {}
+      anon.cells = {}
+      for _, o in ipairs(obs) do
+        if not o[6] then
+          local lo, hi = obsBand(o)
+          local key = lo .. ":" .. hi .. ":" .. tostring(o.kq)
+          local c = byCell[key]
+          if not c then c = { lo, hi, o.kq, 0 }; byCell[key] = c; anon.cells[#anon.cells + 1] = c end
+          c[4] = c[4] + 1
         end
       end
     end
@@ -804,7 +936,7 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       for j = 1, mobs.n do
         if mobs.alive[j] > 0.02 and fitsKind(j, o[3], o[4], o[5]) then anyList[#anyList + 1] = j end
       end
-      if #anyList > 0 then usable[1] = { 0, o[2] } else anyList = nil end
+      if #anyList > 0 then usable[1] = { 0, o[2], nil, nil, nil, nil, obsBand(o) } else anyList = nil end
     end
     if #usable > 0 then
       local X, Y, Z = mobs.X, mobs.Y, mobs.Z
@@ -816,7 +948,8 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
           local o = usable[random(1, #usable)]
           local list = anyList or mobs.byNpc[o[1]]
           local j = list[random(1, #list)]
-          local r = (o[2] == nil and random() * RANGE) or (o[2] and random() * NEAR) or (NEAR + random() * (RANGE - NEAR))
+          local lo, hi = obsBand(o)
+          local r = lo + random() * (hi - lo)
           local ang = random() * 2 * pi
           local nx, ny = X[j] + cos(ang) * r, Y[j] + sin(ang) * r
           local h, a
@@ -1035,10 +1168,71 @@ end
 local prevNear = {}
 local wasFighting = false
 
+-- Qué objetos de RING_ITEMS contestan. Los que el juego aún no tiene cargados dan nil: se piden y
+-- se vuelve a mirar cada 5 s (un minuto como mucho). Solo fuera de combate: en combate el juego
+-- puede negar este dato con enemigos, y no se le pregunta.
+local RR = {}              -- { {yd, objeto}, ... } de menor a mayor
+local ringNext, ringTries = 0, 0
+local function itemInRange()
+  local f = C_Item and C_Item.IsItemInRange or IsItemInRange
+  return type(f) == "function" and f or nil
+end
+local function resolveRings(unit)
+  local now = GetTime()
+  if now < ringNext or ringTries >= 12 then return end
+  ringNext, ringTries = now + 5, ringTries + 1
+  local f = itemInRange()
+  if not f then return end
+  local changed, missing = false, false
+  for _, g in ipairs(RING_ITEMS) do
+    if not ringItem[g[1]] then
+      for q = 2, #g do
+        local ok, v = pcall(f, g[q], unit)
+        if ok and v ~= nil and not ns.IsSecret(v) then ringItem[g[1]] = g[q]; changed = true; break end
+        if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, g[q]) end
+      end
+      if not ringItem[g[1]] then missing = true end
+    end
+  end
+  if not missing then ringTries = 12 end
+  if changed then
+    rebuildRT()
+    RR = {}
+    for _, g in ipairs(RING_ITEMS) do
+      if ringItem[g[1]] then RR[#RR + 1] = { g[1], ringItem[g[1]] } end
+    end
+  end
+end
+
+-- franja [lo, hi] de yardas a la que está la unidad: búsqueda binaria por los anillos (si está al
+-- alcance de uno, lo está de todos los mayores)
+local function ringBand(unit, near)
+  local lo, hi = 0, RANGE
+  if near == true then hi = NEAR elseif near == false then lo = NEAR end
+  local f = #RR > 0 and itemInRange()
+  if not f then return lo, hi end
+  local a, b = 1, #RR
+  while a <= b do
+    local m = floor((a + b) / 2)
+    local ok, v = pcall(f, RR[m][2], unit)
+    if not ok or v == nil or ns.IsSecret(v) then break end
+    if v then
+      if RR[m][1] < hi then hi = RR[m][1] end
+      b = m - 1
+    else
+      if RR[m][1] > lo then lo = RR[m][1] end
+      a = m + 1
+    end
+  end
+  if lo > hi then lo, hi = hi, lo end
+  return lo, hi
+end
+
 local function gather()
   local obs, seenGuid = {}, {}
   local raw = log and {}
   local nowNear, anyAnon = {}, false
+  local lockdown = Call(InCombatLockdown) ~= false
   local function look(unit, plate)
     if not Call(UnitExists, unit) then
       -- existe pero no se puede leer: se apunta qué parte llega secreta, para el registro
@@ -1065,13 +1259,18 @@ local function gather()
         powerSeen[ma] = true
       end
       local fight = Call(UnitAffectingCombat, unit) == true
-      obs[#obs + 1] = { 0, near, lvl, el, ma, fight or nil }
+      local lo, hi
+      if not lockdown then
+        resolveRings(unit)
+        if #RR > 0 then lo, hi = ringBand(unit, near) end
+      end
+      obs[#obs + 1] = { 0, near, lvl, el, ma, fight or nil, lo, hi }
       anyAnon = true
       if near then nowNear[unit] = { lvl, el, ma } end
       if raw then
         raw[#raw + 1] = "0:" .. bit(near) .. bit(Call(CheckInteractDistance, unit, 3)) .. "L" .. tostring(lvl or "-")
           .. (el == 1 and "e" or el == 0 and "n" or "-") .. "P" .. tostring(type(pt) == "number" and pt or "-")
-          .. (fight and "c" or "")
+          .. (fight and "c" or "") .. (lo and ("R%d-%d"):format(lo, hi) or "")
       end
       return
     end
@@ -1296,6 +1495,8 @@ function M.Start(id, fresh)
   if mapID ~= id then powerSeen = {} end
   mapID, curD, startedAt = id, D, GetTime()
   readRange()
+  rebuildRT()
+  ringNext, ringTries = 0, 0
   trail = {}
   prevNear = {}
   local sub = Call(GetSubZoneText) or ""
@@ -1403,8 +1604,22 @@ M._Step = function(dt, moving_, speed, sub, obs, plates, falling)
     if spread and spread < TRAIL_SPREAD then markTrail(estX, estY) end
   end
 end
+M._TruthLike = function(x, y, z)
+  if not lastAnon then return nil end
+  return anonLikelihood(x, y, z, lastAnon, lastPlates, NOKILL)
+end
+M._Ambig = function(n)
+  if not lastAnon or not map then return nil end
+  local ok = 0
+  for _ = 1, n do
+    local x, y, z = randomCell(nil)
+    if x and anonLikelihood(x, y, z, lastAnon, lastPlates, NOKILL) >= 0.5 then ok = ok + 1 end
+  end
+  return ok / n
+end
 M._Estimate = function() return estX, estY, estZ, spread, share end
 M._Mobs = function() return mobs end
+M._RT = function() return RT end
 M._Map = function() return map end
 M._Driver = function() return driver end
 M._Events = function() return events end
