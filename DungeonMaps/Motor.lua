@@ -68,6 +68,13 @@ local FIX_RIVAL = 0.15     -- ... si el segundo sitio más probable (a más de 3
 local FIX_STABLE = 3       -- ... y lleva estos segundos sin saltar más de 20 yd
 local RIVAL2 = 30 * 30
 local JUMP2 = 20 * 20
+-- Saltar lejos: un sitio lejano tiene que ganar JUMP_HOLD s seguidos; mientras, se sigue en el de
+-- cerca (a NEAR_KEEP yd de lo último enseñado) si aún pesa al menos NEAR_SHARE del ganador. En la
+-- Sima Ígnea (2026-12-07), con un solo enemigo a la vista, saltaba 150 yd y se quedaba allí.
+-- (en una tabla: el archivo ya roza el límite de 200 variables locales de Lua)
+local HOLD = { far2 = 40 * 40, time = 6, keep = 25, share = 0.25, lostR = 30,
+  reach = 60, reachShare = 0.5, reachAfter = 5,
+  lostAt = -1e9 }   -- y el estado: desde cuándo gana un sitio lejano (since, x, y) y la última pérdida
 local TRAIL_SPREAD = 12
 local BUCKET = 48          -- yd por cubo de la rejilla de enemigos
 local NPC_BUCKET = 64      -- yd por cubo del índice de cada tipo (lo visto: hasta RANGE + paseo)
@@ -391,6 +398,27 @@ local function resample(tot)
 end
 
 -- el grupo más denso (radio 12 yd), no la media: con varias hipótesis la media cae en la pared
+-- nada cuadra: primero cerca de lo último enseñado (no te teletransportas); si vuelve a pasar
+-- antes de LOST_PATIENCE s, por toda la mazmorra (por la subzona si el juego la nombra)
+local function lostAgain(sub)
+  local now = GetTime()
+  if estX and now - HOLD.lostAt > LOST_PATIENCE then
+    HOLD.lostAt = now
+    seedAround({ estX, estY, estZ or 0 }, HOLD.lostR)
+  else
+    spreadAll(knownName[sub] and sub or nil)
+  end
+end
+
+-- dónde se pueden meter hipótesis nuevas: con una posición que lleva un rato quieta en su sitio y
+-- con la mayoría de las hipótesis, solo cerca de ella (no te teletransportas: en la Sima Ígnea,
+-- con un solo enemigo a la vista, metía hipótesis al otro lado de la sima y acababa saltando allí)
+local function injectReach()
+  if estX and share and share > HOLD.reachShare and GetTime() - stableSince > HOLD.reachAfter then
+    return estX, estY, HOLD.reach * HOLD.reach
+  end
+end
+
 local function estimate()
   local tot = 0
   for i = 1, N do tot = tot + PW[i] end
@@ -408,6 +436,22 @@ local function estimate()
     if w > bw then best, bw = c, w end
   end
   local cx, cy = PX[best], PY[best]
+  -- ¿salta lejos de lo que se enseñaba? Solo si el sitio nuevo lleva un rato ganando
+  local H = HOLD
+  if estX and (cx - estX) ^ 2 + (cy - estY) ^ 2 > H.far2 then
+    local now = GetTime()
+    if not H.since or (cx - H.x) ^ 2 + (cy - H.y) ^ 2 > H.far2 then H.since, H.x, H.y = now, cx, cy end
+    if now - H.since < H.time then
+      local nb, nw = nil, 0
+      for q = 1, CANDIDATES do
+        local c = cand[q]
+        if candW[q] > nw and (PX[c] - estX) ^ 2 + (PY[c] - estY) ^ 2 < H.keep * H.keep then nb, nw = c, candW[q] end
+      end
+      if nb and nw >= H.share * bw then best, bw, cx, cy = nb, nw, PX[nb], PY[nb] end
+    end
+  else
+    H.since = nil
+  end
   -- el segundo sitio más probable, lejos del primero: si pesa, el motor duda entre los dos
   local w2 = 0
   for q = 1, CANDIDATES do
@@ -1066,6 +1110,7 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       local wmean = 0
       for i = 1, N do wmean = wmean + PW[i] end
       wmean = max(wmean / N, 1e-3)
+      local rx, ry, r2 = injectReach()
       for _ = 1, floor(N * (odoX and (TUNE.odoInject or ODO_INJECT) or INJECT)) do
         for _ = 1, INJECT_TRIES do
           local o = usable[random(1, #usable)]
@@ -1076,7 +1121,8 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
           local ang = random() * 2 * pi
           local nx, ny = X[j] + cos(ang) * r, Y[j] + sin(ang) * r
           local h, a
-          for q = 1, #DZ do
+          if rx and (nx - rx) ^ 2 + (ny - ry) ^ 2 > r2 then nx = nil end
+          for q = 1, nx and #DZ or 0 do
             h, a = floorAt(nx, ny, Z[j] + DZ[q], STEP_Z, STEP_Z)
             if h then break end
           end
@@ -1099,8 +1145,10 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
   end
   -- los pesos llegan con media 1: si en este paso todas las hipótesis han caído a casi nada,
   -- ninguna cuadra con lo que se ve y se empieza de nuevo por la subzona
+  -- (primero se busca cerca de lo último enseñado, que no te teletransportas; si al rato sigue
+  -- sin cuadrar nada, por toda la mazmorra)
   if tot < N * LOST then
-    spreadAll(knownName[sub] and sub or nil)
+    lostAgain(sub)
     return
   end
   if tot * tot / tot2 < N * 0.5 then
@@ -1666,7 +1714,7 @@ function M.Start(id, fresh)
     spreadAll(knownName[sub] and sub or nil)
   end
   estX, estY, estZ, spread, share = nil, nil, nil, nil, nil
-  lostT, odoAt = 0, -1e9
+  lostT, odoAt, HOLD.lostAt, HOLD.since = 0, -1e9, -1e9, nil
   estimate()
   dispX, dispY, dispT, dirX, dirY, heading = nil, nil, nil, 0, 0, nil
   acc, obsAcc = 0, OBS_EVERY
