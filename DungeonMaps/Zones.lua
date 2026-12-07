@@ -104,6 +104,41 @@ function Z.Name(mapID, area)
   return (n[2] and n[2][ns.LOCALE]) or n[1]
 end
 
+local function pointInQuad(px, py, r)
+  local inside_ = false
+  local j = 4
+  for i = 1, 4 do
+    local xi, yi = r[i * 2 - 1], r[i * 2]
+    local xj, yj = r[j * 2 - 1], r[j * 2]
+    if ((yi > py) ~= (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi) + xi) then inside_ = not inside_ end
+    j = i
+  end
+  return inside_
+end
+
+-- la sala en la que estás: la subzona del juego si la da; si no, la de los datos del cliente
+-- (Data/Zones.lua) en tu idioma; si no, los nombres internos de las salas (solo en inglés)
+function Z.Room(mapID, map, x, y, z)
+  local sub = ns.Call(GetSubZoneText)
+  if type(sub) == "string" and sub ~= "" then return sub end
+  if not (x and y) then return nil end
+  local area = Z.Current(mapID, x, y, z)
+  if area then return Z.Name(mapID, area) end
+  map = map or (ns.Maps and ns.Maps[mapID])
+  if ns.LOCALE ~= "enUS" or not (map and map.rooms and z) then return nil end
+  local best, bestVol
+  for _, r in ipairs(map.rooms) do
+    if z >= r[9] - 4 and z <= r[10] + 4 and pointInQuad(x, y, r) then
+      local name = map.names and map.names[r[11]]
+      if name and name ~= "" then
+        local vol = r[10] - r[9]
+        if not bestVol or vol < bestVol then best, bestVol = name, vol end
+      end
+    end
+  end
+  return best
+end
+
 ---------------------------------------------------------------------------
 -- Dibujo
 ---------------------------------------------------------------------------

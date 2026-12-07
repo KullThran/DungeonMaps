@@ -1437,37 +1437,6 @@ end
 ---------------------------------------------------------------------------
 -- Actualización
 ---------------------------------------------------------------------------
-local function pointInQuad(px, py, r)
-  local inside = false
-  local j = 4
-  for i = 1, 4 do
-    local xi, yi = r[i * 2 - 1], r[i * 2]
-    local xj, yj = r[j * 2 - 1], r[j * 2]
-    if ((yi > py) ~= (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi) + xi) then inside = not inside end
-    j = i
-  end
-  return inside
-end
-
-local function roomName(map, x, y, z)
-  -- subzona de los datos del cliente (Data/Zones.lua), en tu idioma
-  local area = ns.ZoneLayer.Current(selected, x, y, z)
-  if area then return ns.ZoneLayer.Name(selected, area) end
-  -- si no, los nombres internos de las salas, que solo están en inglés
-  if ns.LOCALE ~= "enUS" then return nil end
-  local best, bestVol
-  for _, r in ipairs(map.rooms or {}) do
-    if z >= r[9] - 4 and z <= r[10] + 4 and pointInQuad(x, y, r) then
-      local name = map.names[r[11]]
-      if name and name ~= "" then
-        local vol = (r[10] - r[9])
-        if not bestVol or vol < bestVol then best, bestVol = name, vol end
-      end
-    end
-  end
-  return best
-end
-
 local lastTrailX, lastTrailY
 -- lienzo y lista de jefes del atlas (para las pruebas)
 function A.Canvas() return canvas end
@@ -1516,8 +1485,7 @@ function A.Redraw()
         lastTrailX, lastTrailY = x, y
       end
     end
-    local sub = Call(GetSubZoneText)
-    local name = (sub and sub ~= "") and sub or roomName(canvas.map, x, y, z)
+    local name = ns.ZoneLayer.Room(selected, canvas.map, x, y, z)
     mapSub:SetText(((name and name ~= "") and (name .. "  ·  ") or "") .. ns.Locator.Status())
   else
     -- dudando: la planta de la última posición segura (fuera de la instancia, todas)

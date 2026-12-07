@@ -586,6 +586,17 @@ local function paintStats(r)
   s.gold:SetTextColor(INK[1], INK[2], INK[3])
 end
 
+-- la sala en la que estás (con el nombre del juego, o con una posición segura del localizador)
+function DT.Room(mid, map)
+  if not (mid and ns.Locator and ns.Locator.Get and ns.ZoneLayer and ns.ZoneLayer.Room) then return nil end
+  local x, y, z, _, _, fixed = ns.Locator.Get()
+  if not fixed then
+    local sub = call(GetSubZoneText)
+    return (type(sub) == "string" and sub ~= "") and sub or nil
+  end
+  return ns.ZoneLayer.Room(mid, map, x, y, z)
+end
+
 -- se pinta solo si algo cambió (eventos) o cada 2 s; force, ya
 function DT.Update(force)
   if not frame then
@@ -629,7 +640,13 @@ function DT.Update(force)
     return
   end
   for i = 3, 4 do frame.corners[i]:SetShown(ns.ForeverArt ~= nil) end
-  frame.sub:SetText((map and ns.MapName and ns.MapName(map)) or "")
+  -- el nombre de la mazmorra y, si se sabe dónde estás, la sala
+  local where = (map and ns.MapName and ns.MapName(map)) or ""
+  local room = DT.Room(mid, map)
+  if room and room ~= "" and room ~= where then
+    where = (where ~= "" and (where .. "  ·  ") or "") .. "|cfff2d9a0" .. room .. "|r"
+  end
+  frame.sub:SetText(where)
   -- arriba a la derecha, el rango de nivel; la dificultad solo si es especial (heroica, mítica...): en
   -- Forever todas las mazmorras son «Normal» y cada banda tiene un solo tamaño
   local lvl = ns.LevelText(mid)
@@ -693,7 +710,7 @@ function DT.IsShown() return frame and frame:IsShown() or false end
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "SCENARIO_UPDATE", "SCENARIO_CRITERIA_UPDATE",
   "SCENARIO_COMPLETED", "ENCOUNTER_END", "BOSS_KILL", "UPDATE_INSTANCE_INFO", "PLAYER_XP_UPDATE", "PLAYER_MONEY",
-  "MERCHANT_SHOW", "MERCHANT_CLOSED", "QUEST_TURNED_IN", "PLAYER_DEAD" }) do
+  "MERCHANT_SHOW", "MERCHANT_CLOSED", "QUEST_TURNED_IN", "PLAYER_DEAD", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS" }) do
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, e, a1, a2)
