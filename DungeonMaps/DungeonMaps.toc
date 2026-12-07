@@ -43,6 +43,7 @@ Locales.lua
 Util.lua
 Motor.lua
 Odometro.lua
+Ajuste.lua
 Brujula.lua
 Sonda.lua
 Locator.lua

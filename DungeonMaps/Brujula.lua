@@ -8,7 +8,11 @@
 --   · rumbo: con el botón derecho del ratón tu personaje mira a donde la cámara; con tu velocidad
 --     (GetUnitSpeed) y las teclas de andar, el motor sabe el dibujo exacto de tu camino;
 --   · situarte: dos puntos de vuelo leídos casi a la vez, uno lejano y otro cercano, dicen en qué
---     línea estás (el cercano cambia de dirección al moverte; el lejano casi no).
+--     línea estás (el cercano cambia de dirección al moverte; el lejano casi no);
+--   · barrido: parado y con la cámara quieta, se recorren todos los puntos de vuelo que salen en
+--     pantalla, uno tras otro; con cinco o más, Ajuste.lua saca dónde está la cámara y, con el zoom,
+--     dónde estás tú (al motor: Motor.Fix). Se vuelve al primero para comprobar que la cámara no
+--     se movió entre medias.
 -- Solo se miran el marcador y las teclas que pulsas; el marcador sigue oculto.
 
 local ADDON, ns = ...
@@ -38,6 +42,11 @@ local STILL_RATE = rad(3)   -- rad/s: por debajo, la cámara está quieta (entre
                             -- un giro de 200°/s son 1,3° por lectura)
 local SEEK_REST = 0.5       -- s de descanso tras una vuelta de búsqueda sin suerte
 local RUN = 7               -- yd/s si el juego no da la velocidad (en combate es secreta)
+local SWEEP_EVERY = 3       -- s entre barridos
+local SWEEP_MAX = 12        -- puntos de vuelo por barrido (con el de rumbo)
+local SWEEP_FAR = 6000      -- yd: más lejos, el marcador apenas cambia con tu posición
+local SWEEP_MARGIN = 60     -- px: los que se esperan tan cerca del borde no se miran
+local SWEEP_MOVE = 2        -- px: si el ancla de rumbo se ha movido más al volver, la cámara se movió
 
 local on = false
 local cx, cy, cz             -- centro de la instancia (mundo) para cuando el motor aún no sabe
@@ -55,8 +64,10 @@ local probe, probeRead       -- ancla para situarte y su lectura
 local nextPair, nextLog, nextBetter = 0, 0, 0
 local blocked = false        -- el juego no deja cambiar de objetivo: no se insiste
 local pausedUntil = 0
-local stats = { reads = 0, pairs = 0, seeks = 0 }
+local stats = { reads = 0, pairs = 0, seeks = 0, fixes = 0 }
 local lastRun = RUN
+-- el barrido en curso: lista, por cuál va, lecturas, la lectura del ancla de rumbo al empezar
+local SW = { next = 0, list = nil, i = 0, reads = nil, ref = nil, closing = false }
 
 -- teclas de andar (solo se miran, no se tocan)
 local keys = {}
@@ -300,6 +311,140 @@ local function updateFacing(now, dt)
   end
 end
 
+-- ¿estás parado y sin tocar la cámara? (los barridos necesitan las lecturas desde un mismo sitio)
+local function still()
+  if button("RightButton") or button("LeftButton") then return false end
+  local sp = tonumber(Call(GetUnitSpeed, "player"))
+  if sp then return sp <= 0.05 end
+  return not (keys.fwd or keys.back or keys.sl or keys.sr or keys.auto or keys.steer or keys.tl or keys.tr)
+end
+
+-- la lente aprendida de barridos buenos (por campo de visión y forma de la pantalla)
+local function lensKey(W, H)
+  local fov = tonumber(Call(C_CVar and C_CVar.GetCVar, "cameraFov")) or 90
+  return ("%.0f:%.2f"):format(fov, W / H)
+end
+local function lensPrior(W, H)
+  local L = ns.db and ns.db.lens and ns.db.lens[lensKey(W, H)]
+  if not L then return { 1, 0.1 } end
+  return { L.s, max(0.01, 0.1 / sqrt(1 + L.n / 2)) }
+end
+local function learnLens(r, W, H)
+  if not ns.db or r.n < 7 or r.rms > 3 then return end
+  ns.db.lens = ns.db.lens or {}
+  local k = lensKey(W, H)
+  local L = ns.db.lens[k] or { s = 1, n = 0 }
+  L.n = min(L.n + 1, 40)
+  L.s = L.s + (r.scale - L.s) / L.n
+  ns.db.lens[k] = L
+end
+
+-- los puntos de vuelo que deberían salir en pantalla con la cámara como está (de cerca a lejos)
+local function sweepList(X, Y, Z, W, H)
+  local A = ns.Ajuste
+  if not (A and pitch and yaw) then return nil end
+  local f = focal(W)
+  local zoom = tonumber(Call(GetCameraZoom)) or 0
+  local CX, CY = camera(X, Y)
+  local cam = { CX, CY, (Z or cz or 0) + A.HEAD + zoom * sin(pitch), yaw, pitch, 1 }
+  local out = {}
+  for _, a in ipairs(list) do
+    if a ~= main then
+      local d = sqrt((a.x - CX) ^ 2 + (a.y - CY) ^ 2)
+      if d >= MIN_DIST and d <= SWEEP_FAR then
+        local x, y = A.Project(cam, f, a.x, a.y, a.z)
+        if x and abs(x) < W / 2 - SWEEP_MARGIN and abs(y) < H / 2 - SWEEP_MARGIN then
+          out[#out + 1] = { a = a, d = d }
+        end
+      end
+    end
+  end
+  table.sort(out, function(p, q) return p.d < q.d end)
+  local res = {}
+  for k = 1, min(#out, SWEEP_MAX - 1) do res[k] = out[k].a end
+  return res
+end
+
+-- con todas las lecturas: dónde está la cámara, y tú
+local function sweepSolve(W, H)
+  local A, Mo = ns.Ajuste, ns.Motor
+  local reads = SW.reads
+  local t = {}
+  for _, o in ipairs(reads) do t[#t + 1] = ("%d,%.1f,%.1f"):format(o.id, o[4], o[5]) end
+  local zoom = tonumber(Call(GetCameraZoom)) or 0
+  log("BW;%.0f;%.0f;%.1f;%s", W, H, zoom, table.concat(t, ";"))
+  if #reads < A.MIN_N then return end
+  local X, Y, Z = where()
+  local CX, CY = camera(X, Y)
+  local starts = { { CX, CY, (Z or cz or 0) + A.HEAD + zoom * sin(pitch or 0.3), yaw, pitch } }
+  if cx then starts[2] = { cx, cy, cz + A.HEAD } end
+  local r, why, rr = A.Solve(reads, focal(W), starts, lensPrior(W, H))
+  if not r then
+    log("BF;-;%s;%s", why or "?", rr and ("%d;%.1f;%.1f"):format(rr.n, rr.rms, rr.sig) or "")
+    return
+  end
+  learnLens(r, W, H)
+  local px, py, pz = A.Player(r, zoom)
+  -- la cámara puede estar más cerca que el zoom (choca con las paredes): un poco más de error
+  local sig = sqrt(r.sig * r.sig + (0.25 * zoom) ^ 2)
+  stats.fixes = stats.fixes + 1
+  log("BF;%d;%.1f;%.1f;%.1f;%.1f;%.1f;%.3f", r.n, r.rms, sig, -py, -px, pz, r.scale)
+  if Mo and Mo.Fix then Mo.Fix(-py, -px, pz, sig, r.sigZ + 3) end
+end
+
+-- empieza un barrido (justo tras leer el ancla de rumbo, con la cámara quieta)
+local function sweepStart(now, X, Y, Z)
+  SW.next = now + SWEEP_EVERY
+  local A = ns.Ajuste
+  local x, y, W, H, clamped = screen()
+  if not (A and x) or clamped then return false end
+  local L = sweepList(X, Y, Z, W, H)
+  if not L or #L + 1 < A.MIN_N then return false end
+  local xr, yr = x - W / 2, y - H / 2
+  SW.list, SW.i, SW.closing = L, 1, false
+  SW.reads = { { main.x, main.y, main.z, xr, yr, id = main.id } }
+  SW.ref = { xr, yr }
+  if not track(L[1], now) then SW.list = nil return false end
+  mode = "sweep"
+  return true
+end
+
+-- un paso del barrido
+local function sweepStep(now, settled)
+  if not still() then
+    log("BW;-;movida")
+    SW.list = nil
+    mode, mainRead = "track", nil
+    if not track(main, now) then mode = "seek" end
+    return
+  end
+  if not settled then return end
+  local x, y, W, H, clamped = screen()
+  if SW.closing then
+    -- de vuelta en el ancla de rumbo: ¿sigue donde estaba?
+    SW.list, mode = nil, "track"
+    if x and not clamped and cur == main then
+      local xr, yr = x - W / 2, y - H / 2
+      if abs(xr - SW.ref[1]) <= SWEEP_MOVE and abs(yr - SW.ref[2]) <= SWEEP_MOVE then
+        sweepSolve(W, H)
+      else
+        log("BW;-;camara;%.1f;%.1f", xr - SW.ref[1], yr - SW.ref[2])
+      end
+    end
+    return
+  end
+  if x and not clamped then
+    SW.reads[#SW.reads + 1] = { cur.x, cur.y, cur.z, x - W / 2, y - H / 2, id = cur.id }
+  end
+  SW.i = SW.i + 1
+  local nxt = SW.list[SW.i]
+  if not nxt then SW.closing, nxt = true, main end
+  if not track(nxt, now) then
+    SW.list = nil
+    if mode == "sweep" then mode = "seek" end
+  end
+end
+
 -- un paso (cada fotograma, desde el localizador cuando manda el motor propio)
 function B.Step(now)
   if not on then return end
@@ -322,7 +467,7 @@ function B.Step(now)
     pausedUntil, cur, mode = now + 3, nil, "seek"
     return
   end
-  local X, Y, _, posErr = where()
+  local X, Y, Z, posErr = where()
   local settled = cur and now - curAt >= SETTLE and curFrames >= 2 and not stale(now)
   if mode == "seek" then
     if settled then
@@ -364,6 +509,8 @@ function B.Step(now)
           -- más centrada, o (cada poco) una que dependa menos de dónde estás
           log("BM;%d;%.4f;%d", cur.id, a, b.id)
           track(b, now); main = b; mainRead = nil
+        elseif now >= SW.next and abs(yawRate) < STILL_RATE and still() and sweepStart(now, X, Y, Z) then
+          -- (barrido en marcha)
         elseif now >= nextPair and prev and abs(yawRate) < STILL_RATE then
           -- la cámara está quieta: una lectura de un ancla cercana para situarte
           nextPair = now + PAIR_EVERY
@@ -375,6 +522,8 @@ function B.Step(now)
         end
       end
     end
+  elseif mode == "sweep" then
+    sweepStep(now, settled)
   elseif mode == "probe" then
     if settled then
       if cur == probe and not probeRead then
@@ -469,20 +618,21 @@ function B.Start(wx, wy, wz)
   prevA, curOk, yawRate = nil, false, 0
   mode, seekList, seekI, seekRest, pausedUntil, nextPair = "seek", {}, 0, 0, 0, 0
   main, mainRead, probe, probeRead = nil, nil, nil, nil
-  stats = { reads = 0, pairs = 0, seeks = 0 }
+  stats = { reads = 0, pairs = 0, seeks = 0, fixes = 0 }
+  SW.next, SW.list = 0, nil
 end
 
 function B.Stop() on = false; cur = nil end
 
 -- el localizador dejó el seguimiento (mapa del juego a la vista): hay que volver a apuntar
-function B.Lost() cur, mode, seekList, seekI = nil, "seek", {}, 0 end
+function B.Lost() cur, mode, seekList, seekI, SW.list = nil, "seek", {}, 0, nil end
 
 function B.Debug()
   if not on then return "brújula: parada" end
-  return ("brújula: %s, rumbo %s, cámara %s, %d lecturas, %d pares, %d búsquedas%s"):format(mode,
+  return ("brújula: %s, rumbo %s, cámara %s, %d lecturas, %d pares, %d posiciones por barrido, %d búsquedas%s"):format(mode,
     facing and ("%.0f°"):format(math.deg(facing) % 360) or "-",
     yaw and ("%.0f° hace %.1f s"):format(math.deg(yaw) % 360, GetTime() - yawAt) or "-",
-    stats.reads, stats.pairs, stats.seeks, blocked and " (bloqueada)" or "")
+    stats.reads, stats.pairs, stats.fixes, stats.seeks, blocked and " (bloqueada)" or "")
 end
 
 -- si el juego no deja cambiar de objetivo (acción bloqueada), no se vuelve a intentar

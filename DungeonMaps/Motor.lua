@@ -894,6 +894,12 @@ function M.SetOdometer(fn) odometer = fn end
 local BEAR_FLOOR = 0.03     -- lo que pesa como mínimo (por si la lectura venía mal)
 local bearQ = {}
 function M.Bearings(p) if #bearQ < 8 then bearQ[#bearQ + 1] = p end end
+-- Una posición de la brújula (Ajuste.lua: varios puntos de vuelo vistos a la vez con la cámara
+-- quieta): x, y, z del motor (pies) y su error en yd. Pesa como una campana alrededor; si el motor
+-- cree otra cosa, trae unas hipótesis allí.
+function M.Fix(x, y, z, sig, sigZ)
+  if #bearQ < 8 then bearQ[#bearQ + 1] = { fix = true, x = x, y = y, z = z, sig = max(sig or 10, 3), sigZ = sigZ or 10 } end
+end
 local BEAR_INJECT = 0.05    -- parte de hipótesis nuevas en la línea de cada par
 local BEAR_TRIES = 40       -- sitios al azar del suelo que se prueban por hipótesis nueva
 local function bearResid(b, X, Y)
@@ -904,12 +910,53 @@ end
 -- motor se fue lejos): se traen unas pocas a la línea, de todo el suelo (de tu subzona si se sabe),
 -- y lo demás (otros pares, los enemigos) decide en qué punto de ella.
 local BEAR_AGREE = 0.25     -- con más de este peso a menos de 2 errores del par, el par ya cuadra
+HOLD.pairsOf = function(q)   -- los pares de la cola (sin las posiciones)
+  local t = {}
+  for _, b in ipairs(q) do if not b.fix then t[#t + 1] = b end end
+  return t
+end
+HOLD.fixInject = 0.1   -- parte de hipótesis nuevas alrededor de una posición de la brújula
+HOLD.fixIn = function(b, wsum, wmean)
+  local s2 = b.sig * b.sig
+  local fit = 0
+  for i = 1, N do
+    if (PX[i] - b.x) ^ 2 + (PY[i] - b.y) ^ 2 < 4 * s2 and abs(PZ[i] - b.z) < 2 * b.sigZ + 6 then fit = fit + PW[i] end
+  end
+  if fit >= wsum * BEAR_AGREE then return end
+  for _ = 1, floor(N * HOLD.fixInject) do
+    for _ = 1, 20 do
+      local px, py = b.x + gauss() * b.sig, b.y + gauss() * b.sig
+      local h, a
+      for q = 1, #DZ do
+        h, a = floorAt(px, py, b.z + DZ[q], STEP_Z, STEP_Z)
+        if h then break end
+      end
+      if h then
+        local j = random(1, N)
+        PX[j], PY[j], PZ[j], PA[j], PH[j], PW[j] = px, py, h, a, random() * 2 * pi, wmean
+        PK[j] = PK[random(1, N)]
+        break
+      end
+    end
+  end
+end
+HOLD.fixW = function(b)
+  local k, kz = 1 / (2 * b.sig * b.sig), 1 / (2 * (b.sigZ + 4) ^ 2)
+  for i = 1, N do
+    local d2 = (PX[i] - b.x) ^ 2 + (PY[i] - b.y) ^ 2
+    local dz = PZ[i] - b.z
+    PW[i] = PW[i] * (BEAR_FLOOR + (1 - BEAR_FLOOR) * exp(-d2 * k - dz * dz * kz))
+  end
+end
 local function bearingInject(sub)
   local name = sub and knownName[sub] and sub or nil
   local wsum = 0
   for i = 1, N do wsum = wsum + PW[i] end
   local wmean = max(wsum / N, 1e-3)
   for _, b in ipairs(bearQ) do
+    if b.fix then HOLD.fixIn(b, wsum, wmean) end
+  end
+  for _, b in ipairs(HOLD.pairsOf(bearQ)) do
     local k = 1 / (2 * b[9] * b[9])
     -- solo si el par lleva la contraria a lo que cree el motor: si ya cuadra, sembrar por toda su
     -- franja (ancha si el marcador está lejos del centro) solo trae hipótesis a salas vacías
@@ -935,6 +982,9 @@ end
 local function bearingWeights(sub)
   bearingInject(sub)
   for _, b in ipairs(bearQ) do
+    if b.fix then HOLD.fixW(b) end
+  end
+  for _, b in ipairs(HOLD.pairsOf(bearQ)) do
     local oN, oW, sig = b[7], b[8], b[9]
     local k = 1 / (2 * sig * sig)
     for i = 1, N do
