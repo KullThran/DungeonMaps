@@ -71,6 +71,11 @@ local lastRun = RUN
 local SW = { next = 0, list = nil, i = 0, reads = nil, ref = nil, closing = false }
 -- puntos de vuelo que el juego suelta nada más seguirlos (veces, y los que ya no se intentan)
 local strikes, bad = {}, {}
+-- Lo que tarda el marcador en ir al punto nuevo (s): en cada cambio con la cámara quieta se mira en
+-- qué fotograma se mueve. Se espera lo más lento de los últimos cambios; mientras no se sabe, SETTLE.
+local LAT = { t = nil, samples = {}, open = false, x = 0, y = 0, at = 0 }
+local LAT_KEEP, LAT_MIN = 12, 3
+local pressed               -- botón que pulsaste sobre la interfaz (no sobre el mundo): no se cambia de punto
 
 -- teclas de andar (solo se miran, no se tocan)
 local keys = {}
@@ -231,11 +236,18 @@ end
 
 local function track(a, now)
   if blocked then return false end
+  -- mientras tienes pulsado un botón de la interfaz (una misión, el mapa...), el clic es tuyo
+  if pressed then
+    if button(pressed) then return false end
+    pressed = nil
+  end
   -- si mientras tanto has elegido seguir otra cosa, no se te quita
   if cur and not ours() then
     dropped(now)
     if now < pausedUntil then return false end
   end
+  local ox, oy = screen()
+  LAT.open, LAT.x, LAT.y, LAT.at = ox ~= nil and cur ~= nil and abs(yawRate) < STILL_RATE, ox, oy, now
   if not pcall(C_SuperTrack.SetSuperTrackedMapPin, PIN, a.id) then
     blocked = true
     return false
@@ -476,7 +488,8 @@ end
 
 -- empieza un barrido (justo tras leer el ancla de rumbo, con la cámara quieta)
 local function sweepStart(now, X, Y, Z)
-  SW.next = now + SWEEP_EVERY
+  -- (sabiendo lo que tarda el marcador, un barrido dura décimas: se barre cada segundo)
+  SW.next = now + (LAT.t and 1 or SWEEP_EVERY)
   local A = ns.Ajuste
   local xr, yr, W, H, edge = rawRead()
   if not (A and xr) then return false end
@@ -550,13 +563,30 @@ function B.Step(now)
   end
   if now < pausedUntil then updateFacing(now, dt); return end
   if cur then curFrames = curFrames + 1 end
+  if LAT.open and cur then
+    local x, y = screen()
+    if x and (abs(x - LAT.x) > 4 or abs(y - LAT.y) > 4) then
+      LAT.open = false
+      local S = LAT.samples
+      S[#S + 1] = now - LAT.at
+      if #S > LAT_KEEP then table.remove(S, 1) end
+      if #S >= LAT_MIN then
+        local worst = 0
+        for _, v in ipairs(S) do worst = max(worst, v) end
+        LAT.t = min(worst, SETTLE)
+      end
+    elseif now - LAT.at > 0.25 then
+      LAT.open = false
+    end
+  end
   if cur and now - curAt > 0.3 and not ours() then
     -- sigues otra cosa (una misión...): se deja unos segundos y luego se vuelve; si el juego lo soltó, a otro
     dropped(now)
     if now < pausedUntil then return end
   end
   local X, Y, Z, posErr = where()
-  local settled = cur and now - curAt >= SETTLE and curFrames >= 2 and ours() and not stale(now)
+  local wait = LAT.t and LAT.t + 0.002 or SETTLE
+  local settled = cur and now - curAt >= wait and curFrames >= 2 and ours() and not stale(now)
   if mode == "seek" then
     if settled then
       local a, y = readCur(now)
@@ -711,6 +741,7 @@ function B.Start(wx, wy, wz)
   stats = { reads = 0, pairs = 0, seeks = 0, fixes = 0 }
   SW.next, SW.list = 0, nil
   strikes, bad = {}, {}
+  LAT.t, LAT.samples, LAT.open = nil, {}, false
 end
 
 function B.Stop() on = false; cur = nil end
@@ -730,7 +761,21 @@ end
 local ev = CreateFrame("Frame")
 pcall(ev.RegisterEvent, ev, "ADDON_ACTION_BLOCKED")
 pcall(ev.RegisterEvent, ev, "ADDON_ACTION_FORBIDDEN")
-ev:SetScript("OnEvent", function(_, _, who, what)
+pcall(ev.RegisterEvent, ev, "GLOBAL_MOUSE_DOWN")
+ev:SetScript("OnEvent", function(_, event, who, what)
+  if event == "GLOBAL_MOUSE_DOWN" then
+    -- ¿sobre la interfaz? (sobre el mundo es mover la cámara: ahí se sigue)
+    local over
+    if GetMouseFoci then
+      local ok, list = pcall(GetMouseFoci)
+      over = ok and type(list) == "table" and list[1] or nil
+    elseif GetMouseFocus then
+      local ok, f = pcall(GetMouseFocus)
+      over = ok and f or nil
+    end
+    pressed = (over ~= nil and over ~= WorldFrame) and who or nil
+    return
+  end
   if who == ADDON and type(what) == "string" and what:find("SuperTrack") then blocked = true end
 end)
 
