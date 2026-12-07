@@ -19,7 +19,7 @@ local sqrt, sin, cos, atan2, abs, max, min, pi = math.sqrt, math.sin, math.cos, 
 
 A.MIN_N = 5           -- lecturas que hacen falta (6 incógnitas, 2 números por lectura)
 A.RMS_MAX = 6         -- px: si lo que queda sin explicar es más, la cámara se movió o algo leyó mal
-A.SIG_MAX = 30        -- yd: más incierto que esto no sirve
+A.SIG_MAX = 45        -- yd: más incierto que esto no sirve (el motor lo pesa con su error)
 local lensC, lensS = 1, 0.05   -- la lente que se cree (escala de la focal) y lo que no se sabe de ella
 local priorZ, priorP           -- { valor, error } de la altura de la cámara y de su inclinación, si se saben
 local PX_SIG = 1.5    -- px: lo que se da por error de cada lectura como mínimo (la lente, el redondeo)
@@ -42,7 +42,7 @@ local function project(p, f, ax, ay, az)
   return right * k, yc * k
 end
 
--- residuos (px) de las lecturas en uso (las pegadas arriba solo dan la x: o[5] = nil), y los de lo
+-- residuos (px) de las lecturas en uso (las pegadas arriba o abajo: o[5] = nil y o.edge), y los de lo
 -- que ya se sabe (la lente; la altura y la inclinación si se dan). Devuelve cuántos hay y cuántos
 -- son de lecturas.
 local function residuals(p, f, obs, use, out)
@@ -53,8 +53,17 @@ local function residuals(p, f, obs, use, out)
       local x, y = project(p, f, o[1], o[2], o[3])
       if not x then x, y = 1e4, 1e4 end
       m = m + 1
-      out[m] = x - o[4]
-      if o[5] then m = m + 1; out[m] = y - o[5] end
+      if o[5] then
+        out[m] = x - o[4]
+        m = m + 1; out[m] = y - o[5]
+      else
+        -- pegada al borde (o.edge: su altura, px desde el centro): el juego la lleva allí por la
+        -- línea del centro al punto; si el punto cae dentro de la pantalla, no estaría pegada
+        local e = o.edge
+        local out_ = y * e > 0 and abs(y) >= abs(e)
+        out[m] = (out_ and x * e / y or x) - o[4]
+        m = m + 1; out[m] = out_ and 0 or (y - e)
+      end
     end
   end
   local mo = m
@@ -181,10 +190,16 @@ local function aimFrom(obs, f, X, Y, Z)
   local b = atan2(best[2] - Y, best[1] - X)
   local e = atan2(best[3] - Z, bd)
   local pitch = best[5] and atan2(best[5], f) - e or (priorP and priorP[1] or 0.6)
-  return wrap(b + atan2(best[4], f * cos(pitch))), pitch
+  local x = best[4]
+  if not best[5] and best.edge then
+    -- pegada: el punto está más allá en la misma línea, a la altura que da la inclinación
+    local yp = f * math.tan(pitch + e)
+    if yp * best.edge > 0 and abs(yp) > abs(best.edge) then x = x * yp / best.edge end
+  end
+  return wrap(b + atan2(x, f * cos(pitch))), pitch
 end
 
--- obs: { { X, Y, Z del ancla, x, y en px desde el centro (y = nil: pegada arriba, solo vale la x) }, ... };
+-- obs: { { X, Y, Z del ancla, x, y en px desde el centro (y = nil y edge = su altura: pegada al borde) }, ... };
 -- f: focal en px (lo que se cree); starts: { { X, Y, Z [, rumbo, inclinación] }, ... } sitios de donde
 -- partir; lens: { escala, error } de la lente aprendida (si no, 1 ± 5 %); prior: { z = { v, err },
 -- pitch = { v, err } } lo que se sabe de la cámara (hace falta si casi todas solo dan la x).

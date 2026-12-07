@@ -25,6 +25,7 @@ local sqrt, atan2, cos, sin, tan, abs, min, max, pi = math.sqrt, math.atan2, mat
 local rad = math.rad
 
 local PIN = (Enum and Enum.SuperTrackingMapPinType and Enum.SuperTrackingMapPinType.TaxiNode) or 2
+local TOP_PIN = (Enum and Enum.SuperTrackingType and Enum.SuperTrackingType.MapPin) or 6
 local MIN_DIST = 300        -- yd: más cerca, lo que no se sabe de tu posición tuerce el rumbo
 local FAR = 2500            -- yd: a partir de aquí el ancla casi no depende de dónde estés
 local NEAR = 2500           -- yd: anclas que sirven para situarte
@@ -130,12 +131,14 @@ local function log(fmt, ...)
   if Mo and Mo.LogLine then Mo.LogLine(fmt:format(...)) end
 end
 
--- distancia focal de la cámara en puntos de pantalla (campo de visión horizontal)
-local function focal(W)
+-- distancia focal de la cámara en puntos de pantalla. El campo de visión vertical del juego es 0,6
+-- veces cameraFov (con 90, 27° hacia arriba y otros tantos hacia abajo), sea cual sea la forma de
+-- la pantalla (lo usa así DungeonNav; antes se tomaba cameraFov como horizontal, un 10 % de error).
+local function focal(W, H)
   local fov = tonumber(Call(C_CVar and C_CVar.GetCVar, "cameraFov")) or 90
   if fov < 4 then fov = fov * 180 / pi end
   if fov < 30 or fov > 150 then fov = 90 end
-  return (W / 2) / tan(rad(fov) / 2)
+  return (H / 2) / tan(0.3 * rad(fov))
 end
 
 local function navFrame()
@@ -169,19 +172,34 @@ local function offAxis(a, X, Y, Z)
   if not x then return nil end
   local xr, yr = x - W / 2, y - H / 2
   lastXr, lastYr = xr, yr
-  local f = focal(W)
+  local f = focal(W, H)
   if not clamped then
     local d = sqrt((a.x - X) ^ 2 + (a.y - Y) ^ 2)
     local e = (Z and a.z and d > 0) and atan2(a.z - Z, d) or 0
     pitch = atan2(yr, f) - e
     return atan2(xr, yr * sin(pitch) + f * cos(pitch)), xr, yr
   end
-  -- pegado arriba: el horizonte queda por encima de la pantalla, pero la x sigue siendo buena
-  if y >= H - EDGE and x > EDGE and x < W - EDGE then
-    local p = max(pitch or 0, atan2(H / 2, f))
-    return atan2(xr * cos(p), f), xr, yr
+  -- pegado arriba: el horizonte queda por encima de la pantalla y el juego lleva el marcador al
+  -- borde por la línea que va del centro al punto. Esa línea, con la inclinación de la cámara (la
+  -- última leída, o la justa para que el punto quede fuera), da hacia dónde está.
+  if y >= H - EDGE and x > EDGE and x < W - EDGE and yr > 0 then
+    local d = sqrt((a.x - X) ^ 2 + (a.y - Y) ^ 2)
+    local e = (Z and a.z and d > 0) and atan2(a.z - Z, d) or 0
+    local p = max(pitch or 0, atan2(yr, f) - e)
+    local ce = cos(e)
+    local u, v, w = ce * yr, xr * ce * sin(p), xr * sin(e) * cos(p)
+    local R = sqrt(u * u + v * v)
+    if R <= 0 then return nil end
+    return atan2(v, u) + math.asin(max(-1, min(1, w / R))), xr, yr
   end
   return nil
+end
+
+-- lo que el juego pone por encima de todo lo seguido (el marcador enseña eso), o nil
+local function topType()
+  local f = C_SuperTrack.GetHighestPrioritySuperTrackingType
+  if not f then return nil end
+  return Call(f)
 end
 
 local ours
@@ -194,9 +212,14 @@ local function dropped(now)
   local kind, id = Call(T.GetSuperTrackedMapPin)
   local quest = T.GetSuperTrackedQuestID and Call(T.GetSuperTrackedQuestID)
   local wp = T.IsSuperTrackingUserWaypoint and Call(T.IsSuperTrackingUserWaypoint)
-  local other = (kind ~= nil and id ~= nil) or (quest and quest ~= 0) or wp and true or false
-  log("BX;%s;%s;%s;%s;%s", cur and cur.id or "-", tostring(kind), tostring(id), tostring(quest), tostring(wp))
-  if other then
+  local top = topType()
+  local mine = kind == PIN and cur and id == cur.id
+  local other = (kind ~= nil and id ~= nil and not mine) or (quest and quest ~= 0) or wp and true or false
+  local above = mine and top ~= nil and top ~= TOP_PIN
+  log("BX;%s;%s;%s;%s;%s;%s", cur and cur.id or "-", tostring(kind), tostring(id), tostring(quest), tostring(wp), tostring(top))
+  if above then
+    pausedUntil = now + 1     -- otra cosa manda por encima: se mira otra vez enseguida
+  elseif other then
     pausedUntil = now + 3
   elseif cur then
     strikes[cur.id] = (strikes[cur.id] or 0) + 1
@@ -263,10 +286,13 @@ local function buildSeek(X, Y)
   seekI = 0
 end
 
--- ¿el juego sigue nuestro ancla? (si sigues otra cosa, se cede un rato)
+-- ¿el juego sigue nuestro ancla, y es lo que enseña el marcador? (una misión puede ir por encima
+-- aunque el punto de vuelo siga puesto; si sigues otra cosa, se cede un rato)
 function ours()
   local kind, id = Call(C_SuperTrack.GetSuperTrackedMapPin)
-  return kind == PIN and cur and id == cur.id
+  if not (kind == PIN and cur and id == cur.id) then return false end
+  local top = topType()
+  return top == nil or top == TOP_PIN
 end
 
 local function readCur(now)
@@ -334,12 +360,12 @@ local function updateFacing(now, dt)
   end
 end
 
--- dónde sale el marcador (px desde el centro); pegado arriba solo vale la x (y = nil)
+-- dónde sale el marcador (px desde el centro); pegado arriba: y = nil y la altura del borde aparte
 local function rawRead()
   local x, y, W, H, clamped = screen()
   if not x then return nil end
   if not clamped then return x - W / 2, y - H / 2, W, H end
-  if y >= H - EDGE and x > EDGE and x < W - EDGE then return x - W / 2, nil, W, H end
+  if y >= H - EDGE and x > EDGE and x < W - EDGE then return x - W / 2, nil, W, H, y - H / 2 end
   return nil
 end
 
@@ -347,16 +373,18 @@ end
 -- lo justo para que el horizonte quede por encima de la pantalla
 local function sweepPitch(W, H, topOnly)
   local p = pitch or 0.4
-  if topOnly then p = max(p, atan2(H / 2, focal(W)) + rad(5)) end
+  if topOnly then p = max(p, atan2(H / 2, focal(W, H)) + rad(5)) end
   return p
 end
 
--- ¿estás parado y sin tocar la cámara? (los barridos necesitan las lecturas desde un mismo sitio)
-local function still()
-  if button("RightButton") or button("LeftButton") then return false end
+-- ¿la cámara no gira? (sin ratón ni teclas de girar). Andando, además hace falta saber hacia
+-- dónde (el odómetro corrige cada lectura con lo que has andado desde el principio del barrido)
+local function steady()
+  if button("RightButton") or button("LeftButton") or keys.tl or keys.tr then return false end
   local sp = tonumber(Call(GetUnitSpeed, "player"))
-  if sp then return sp <= 0.05 end
-  return not (keys.fwd or keys.back or keys.sl or keys.sr or keys.auto or keys.steer or keys.tl or keys.tr)
+  local moving
+  if sp then moving = sp > 0.05 else moving = keys.fwd or keys.back or keys.sl or keys.sr or keys.auto or keys.steer end
+  return not moving or facing ~= nil
 end
 
 -- la lente aprendida de barridos buenos (por campo de visión y forma de la pantalla)
@@ -366,8 +394,8 @@ local function lensKey(W, H)
 end
 local function lensPrior(W, H)
   local L = ns.db and ns.db.lens and ns.db.lens[lensKey(W, H)]
-  if not L then return { 1, 0.1 } end
-  return { L.s, max(0.01, 0.1 / sqrt(1 + L.n / 2)) }
+  if not L then return { 1, 0.02 } end
+  return { L.s, max(0.01, 0.02 / sqrt(1 + L.n / 2)) }
 end
 local function learnLens(r, W, H)
   if not ns.db or r.n < 7 or r.rms > 3 then return end
@@ -383,7 +411,7 @@ end
 local function sweepList(X, Y, Z, W, H, p)
   local A = ns.Ajuste
   if not (A and yaw) then return nil end
-  local f = focal(W)
+  local f = focal(W, H)
   local zoom = tonumber(Call(GetCameraZoom)) or 0
   local CX, CY = camera(X, Y)
   local cam = { CX, CY, (Z or cz or 0) + A.HEAD + zoom * sin(p), yaw, p, 1 }
@@ -409,7 +437,12 @@ end
 -- con todas las lecturas: dónde está la cámara, y tú
 local function sweepSolve(W, H)
   local A, Mo = ns.Ajuste, ns.Motor
-  local reads = SW.reads
+  -- cada lectura, vista desde donde estás ahora: el punto se corre lo que has andado desde ella
+  local reads = {}
+  for k, o in ipairs(SW.reads) do
+    local cN, cW = SW.dN - (o.dN or 0), SW.dW - (o.dW or 0)
+    reads[k] = { o[1] + cN, o[2] + cW, o[3], o[4], o[5], id = o.id, edge = o.edge }
+  end
   local t = {}
   local ny = 0
   for _, o in ipairs(reads) do
@@ -417,7 +450,7 @@ local function sweepSolve(W, H)
     if o[5] then ny = ny + 1 end
   end
   local zoom = tonumber(Call(GetCameraZoom)) or 0
-  log("BW;%.0f;%.0f;%.1f;%s", W, H, zoom, table.concat(t, ";"))
+  log("BW;%.0f;%.0f;%.1f;%.1f;%.1f;%s", W, H, zoom, SW.dN or 0, SW.dW or 0, table.concat(t, ";"))
   if #reads < A.MIN_N then return end
   local X, Y, Z = where()
   local CX, CY = camera(X, Y)
@@ -427,7 +460,7 @@ local function sweepSolve(W, H)
   if cx then starts[2] = { cx, cy, cz + A.HEAD } end
   -- casi todas pegadas arriba (solo x): la altura y la inclinación, más o menos, de lo que se sabe
   local prior = ny < 3 and { z = { Zc, 25 }, pitch = { p0, 0.3 } } or nil
-  local r, why, rr = A.Solve(reads, focal(W), starts, lensPrior(W, H), prior)
+  local r, why, rr = A.Solve(reads, focal(W, H), starts, lensPrior(W, H), prior)
   if not r then
     log("BF;-;%s;%s", why or "?", rr and ("%d;%.1f;%.1f"):format(rr.n, rr.rms, rr.sig) or "")
     return
@@ -445,13 +478,14 @@ end
 local function sweepStart(now, X, Y, Z)
   SW.next = now + SWEEP_EVERY
   local A = ns.Ajuste
-  local xr, yr, W, H = rawRead()
+  local xr, yr, W, H, edge = rawRead()
   if not (A and xr) then return false end
   local p = sweepPitch(W, H, yr == nil)
   local L = sweepList(X, Y, Z, W, H, p)
   if not L or #L + 1 < A.MIN_N then return false end
   SW.list, SW.i, SW.closing, SW.pitch = L, 1, false, p
-  SW.reads = { { main.x, main.y, main.z, xr, yr, id = main.id } }
+  SW.dN, SW.dW = 0, 0
+  SW.reads = { { main.x, main.y, main.z, xr, yr, id = main.id, edge = edge, dN = 0, dW = 0 } }
   SW.ref = { xr, yr }
   if not track(L[1], now) then SW.list = nil return false end
   mode = "sweep"
@@ -460,7 +494,7 @@ end
 
 -- un paso del barrido
 local function sweepStep(now, settled)
-  if not still() then
+  if not steady() then
     log("BW;-;movida")
     SW.list = nil
     mode, mainRead = "track", nil
@@ -468,11 +502,16 @@ local function sweepStep(now, settled)
     return
   end
   if not settled then return end
-  local xr, yr, W, H = rawRead()
+  local xr, yr, W, H, edge = rawRead()
   if SW.closing then
     -- de vuelta en el ancla de rumbo: ¿sigue donde estaba?
     SW.list, mode = nil, "track"
-    if xr and cur == main then
+    if xr and cur == main and SW.dN * SW.dN + SW.dW * SW.dW > 0.25 then
+      -- andando: el marcador del primero se ha movido por fuerza; vale como una lectura más, y si la
+      -- cámara giró, el ajuste no cuadrará
+      SW.reads[#SW.reads + 1] = { cur.x, cur.y, cur.z, xr, yr, id = cur.id, edge = edge, dN = SW.dN, dW = SW.dW }
+      sweepSolve(W, H)
+    elseif xr and cur == main then
       local dy = (yr and SW.ref[2]) and yr - SW.ref[2] or 0
       if abs(xr - SW.ref[1]) <= SWEEP_MOVE and abs(dy) <= SWEEP_MOVE and (yr == nil) == (SW.ref[2] == nil) then
         sweepSolve(W, H)
@@ -483,7 +522,7 @@ local function sweepStep(now, settled)
     return
   end
   if xr then
-    SW.reads[#SW.reads + 1] = { cur.x, cur.y, cur.z, xr, yr, id = cur.id }
+    SW.reads[#SW.reads + 1] = { cur.x, cur.y, cur.z, xr, yr, id = cur.id, edge = edge, dN = SW.dN, dW = SW.dW }
   end
   SW.i = SW.i + 1
   local nxt = SW.list[SW.i]
@@ -517,7 +556,7 @@ function B.Step(now)
     if now < pausedUntil then return end
   end
   local X, Y, Z, posErr = where()
-  local settled = cur and now - curAt >= SETTLE and curFrames >= 2 and not stale(now)
+  local settled = cur and now - curAt >= SETTLE and curFrames >= 2 and ours() and not stale(now)
   if mode == "seek" then
     if settled then
       local a, y = readCur(now)
@@ -558,7 +597,7 @@ function B.Step(now)
           -- más centrada, o (cada poco) una que dependa menos de dónde estás
           log("BM;%d;%.4f;%d", cur.id, a, b.id)
           track(b, now); main = b; mainRead = nil
-        elseif now >= SW.next and abs(yawRate) < STILL_RATE and still() and sweepStart(now, X, Y, Z) then
+        elseif now >= SW.next and abs(yawRate) < STILL_RATE and steady() and sweepStart(now, X, Y, Z) then
           -- (barrido en marcha)
         elseif now >= nextPair and prev and abs(yawRate) < STILL_RATE then
           -- la cámara está quieta: una lectura de un ancla cercana para situarte
@@ -642,7 +681,9 @@ function B.Odometer(speed, dt)
   local rel = (fx == 0 and sx == 0) and 0 or atan2(sx, fx)
   local d = facing + rel
   local l = speed * dt
-  return -sin(d) * l, -cos(d) * l
+  local dx, dy = -sin(d) * l, -cos(d) * l
+  if SW.list then SW.dN, SW.dW = SW.dN - dy, SW.dW - dx end   -- (lo andado durante el barrido)
+  return dx, dy
 end
 
 function B.Facing() if on then return facing end end
