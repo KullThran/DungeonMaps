@@ -47,6 +47,7 @@ Sonda.lua
 Locator.lua
 Allies.lua
 BossModel.lua
+EditorRuta.lua
 Camino.lua
 Bosses.lua
 Contribute.lua

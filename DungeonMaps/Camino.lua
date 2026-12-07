@@ -78,8 +78,14 @@ function C.Draw(style, lines, canvas, f, visible, id)
   if not p then p = { lines = {} }; pools[style] = p end
   local n = 0
   local L = enabled() and C.Legs(id)
+  -- tu propia ruta (EditorRuta.lua), si la usas o la estás editando: un solo trazo, todo resaltado
+  local mine = ns.EditorRuta and id and ns.EditorRuta.Custom(id)
+  local editing = ns.EditorRuta and ns.EditorRuta.Editing(id)
+  if mine and (enabled() or editing) then
+    L = { { enc = false, pts = mine } }
+  end
   if L then
-    local nextI = C.NextLeg(id)
+    local nextI = mine and 1 or C.NextLeg(id)
     local piece, thick = PIECE[style] or 20, THICK[style] or 3
     local every = ARROW_EVERY[style] or 70
     local function line(ax, ay, bx, by, col, alpha, th)
@@ -105,10 +111,21 @@ function C.Draw(style, lines, canvas, f, visible, id)
     for _, i in ipairs(order) do
       local leg = L[i]
       local isNext = i == nextI
-      local col = isNext and NEXT or (killed(leg.enc) and DONE or LATER)
-      local base = isNext and 0.95 or (killed(leg.enc) and 0.35 or 0.6)
+      local dead = leg.enc and killed(leg.enc)
+      local col = isNext and NEXT or (dead and DONE or LATER)
+      local base = isNext and 0.95 or (dead and 0.35 or 0.6)
       local th = isNext and thick or thick * 0.7
       local pts = leg.pts
+      -- editando: cada punto con una crucecita
+      if editing then
+        for q = 1, #pts - 2, 3 do
+          local px, py = canvas:Project(pts[q], pts[q + 1], pts[q + 2])
+          if visible(px, py, 0) then
+            line(px - 4, py - 4, px + 4, py + 4, NEXT, 1, 2)
+            line(px - 4, py + 4, px + 4, py - 4, NEXT, 1, 2)
+          end
+        end
+      end
       local sinceArrow = every * 0.5
       for q = 1, #pts - 5, 3 do
         local z1, z2 = pts[q + 2], pts[q + 5]

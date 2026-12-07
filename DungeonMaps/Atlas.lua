@@ -1036,6 +1036,8 @@ local function updateFooter()
   foot.floors:SetLabel(ns.db.floors == "all" and T("all_floors") or T("my_floor"))
   foot.follow:SetLabel(follow and T("following") or T("follow_me"))
   foot.trail:SetLabel(ns.db.trail ~= false and T("trail_on") or T("trail_off"))
+  foot.route:SetLabel(ns.EditorRuta.Editing(selected) and T("route_editing") or T("route_edit"))
+  foot.route:SetActive(ns.EditorRuta.Editing(selected))
   foot.follow:SetShown(hereID ~= nil and hereID == selected)
   foot.view:SetLabel(is3D() and T("view_2d") or T("view_3d"))
   if hintText then
@@ -1062,6 +1064,7 @@ local function updateFooter()
   local avail = viewer and viewer:GetWidth() or 0
   local function need()
     return foot.back:GetWidth() + foot.view:GetWidth() + foot.floors:GetWidth() + foot.trail:GetWidth() + 18
+      + foot.route:GetWidth() + 6
       + foot.quests:GetWidth() + foot.loot:GetWidth() + 6 + 16
   end
   for _, b in ipairs({ foot.loot, foot.quests, foot.back }) do b:SetCompact(false) end
@@ -1175,10 +1178,21 @@ local function buildViewer(parent)
       local pan = v ~= maq or (IsShiftKeyDown and IsShiftKeyDown())
       dragging = { cx, cy, v.ox, v.oy, v.yaw, v.pitch, pan = pan }
     elseif button == "RightButton" then
-      fitMap(); A.Redraw()
+      -- editando tu ruta, el clic derecho quita el último punto
+      if ns.EditorRuta.Editing(selected) then ns.EditorRuta.Undo() else fitMap(); A.Redraw() end
     end
   end)
-  mapArea:SetScript("OnMouseUp", function() dragging = nil end)
+  mapArea:SetScript("OnMouseUp", function(_, button)
+    -- editando tu ruta: un clic sin arrastrar pone un punto (en el plano, no en la maqueta)
+    if button == "LeftButton" and dragging and not dragging.moved and not is3D() and ns.EditorRuta.Editing(selected) then
+      local cx, cy = GetCursorPosition()
+      local s = mapArea:GetEffectiveScale()
+      local mx, my = mapArea:GetCenter()
+      local x, y = canvas:Unproject(cx / s - mx, my - cy / s)
+      ns.EditorRuta.Add(x, y, canvas.zFilter)
+    end
+    dragging = nil
+  end)
   mapArea:SetScript("OnHide", function() dragging = nil end)
 
   -- barra de encima del plano: a la izquierda, volver a la galería, 3D, plantas y rastro; a la
@@ -1202,6 +1216,15 @@ local function buildViewer(parent)
   end)
   foot.floors:SetPoint("LEFT", foot.view, "RIGHT", 6, 0)
   foot.trail:SetPoint("LEFT", foot.floors, "RIGHT", 6, 0)
+  -- tu propia ruta: el editor (EditorRuta.lua) con su panel sobre el plano
+  foot.route = plateButton(viewer, function()
+    if is3D() then A.Set3D(false) end
+    ns.EditorRuta.Toggle(selected)
+  end)
+  foot.route:SetPoint("LEFT", foot.trail, "RIGHT", 6, 0)
+  UI.tooltip(foot.route, T("route_edit"), T("route_edit_tip"))
+  ns.EditorRuta.AttachPanel(mapArea, plateButton, mapArea:GetFrameLevel() + OVER + 13)
+  ns.EditorRuta.onChange = function() updateFooter() end
   -- "Seguirme" (solo dentro de la instancia): sobre el plano, encima de la escala
   foot.follow = plateButton(viewer, function() follow = true; updateFooter(); A.Redraw() end)
   foot.follow:SetPoint("BOTTOMLEFT", mapArea, "BOTTOMLEFT", 12, 56)
@@ -1566,6 +1589,7 @@ end
 -- abre un mapa en el visor (nil = galería)
 function A.Select(id)
   if not built then return end
+  if id ~= selected and ns.EditorRuta.Editing(selected) then ns.EditorRuta.Stop() end
   local map = id and ns.Maps[id]
   hereID = ns.CurrentInstance()
   if not map then
