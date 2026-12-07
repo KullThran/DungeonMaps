@@ -392,6 +392,20 @@ end
 ---------------------------------------------------------------------------
 -- Dibujo
 ---------------------------------------------------------------------------
+-- el consejo de un jefe (Data/BossTips.lua) en el idioma del addon, o nil
+local TIP_ALIAS = { esMX = "esES", ptPT = "ptBR", enGB = "enUS" }
+function B.Tip(enc)
+  local t = enc and ns.BossTips and ns.BossTips[enc]
+  if not t then return nil end
+  local lc = ns.LOCALE or "enUS"
+  return t[lc] or t[TIP_ALIAS[lc] or ""] or t.enUS
+end
+-- añade el consejo al tooltip abierto (en verde claro, partido en líneas)
+function B.AddTip(enc)
+  local tip = B.Tip(enc)
+  if tip and GameTooltip then GameTooltip:AddLine(tip, 0.62, 0.9, 0.62, true) end
+end
+
 local function tooltipFor(self)
   local m = self.mark
   if not (GameTooltip and m) then return end
@@ -401,6 +415,7 @@ local function tooltipFor(self)
   if m.kind == "boss" then
     if m.order then GameTooltip:AddLine(T("boss_n", m.order), 0.85, 0.82, 0.75) end
     if killed[m.enc] then GameTooltip:AddLine(T("boss_defeated"), 0.6, 0.6, 0.6) end
+    B.AddTip(m.enc)
   else
     GameTooltip:AddLine(T("rare"), 0.85, 0.82, 0.75)
   end

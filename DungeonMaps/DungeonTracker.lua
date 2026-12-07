@@ -301,6 +301,7 @@ local function rowTip(self)
   GameTooltip:SetOwner(self, "ANCHOR_LEFT")
   GameTooltip:SetText(self.boss.name, 1, 0.82, 0)
   if self.boss.done then GameTooltip:AddLine(T("boss_defeated"), 0.6, 0.6, 0.6) end
+  if self.boss.mark and self.boss.mark.enc then ns.Bosses.AddTip(self.boss.mark.enc) end
   if self.boss.mark and self.boss.mark.enc then GameTooltip:AddLine(T("boss_click_loot"), 0.55, 0.85, 0.45, true) end
   GameTooltip:Show()
   if self.boss.mark and ns.BossModel then ns.BossModel.Show(self, self.boss.mark.display, "boss") end

@@ -50,6 +50,7 @@ local function tooltip(self)
   GameTooltip:SetText(name(m), 1, 0.74, 0.30)
   if m.order then GameTooltip:AddLine(T("boss_n", m.order), 0.85, 0.82, 0.75) end
   if ns.Bosses.IsKilled(m.enc) then GameTooltip:AddLine(T("boss_defeated"), 0.6, 0.6, 0.6) end
+  ns.Bosses.AddTip(m.enc)
   if not (m.at and #m.at > 0) then GameTooltip:AddLine(T("boss_unlocated"), 0.62, 0.58, 0.52) end
   if list and list.onBoss and m.enc then GameTooltip:AddLine(T("boss_click_loot"), 0.55, 0.85, 0.45, true) end
   GameTooltip:Show()

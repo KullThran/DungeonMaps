@@ -28,6 +28,7 @@ Data\LoadScreens.lua
 Data\Anchors.lua
 Data\Bosses.lua
 Data\Routes.lua
+Data\BossTips.lua
 Data\Dungeons.lua
 Data\Levels.lua
 Data\NpcNames.lua

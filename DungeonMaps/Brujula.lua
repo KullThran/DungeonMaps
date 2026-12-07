@@ -150,10 +150,12 @@ local function screen()
 end
 
 -- ángulo del ancla a la derecha del centro de la cámara (rad), o nil si no se puede saber
+local lastXr, lastYr       -- dónde salió el marcador en la última lectura (px desde el centro)
 local function offAxis(a, X, Y, Z)
   local x, y, W, H, clamped = screen()
   if not x then return nil end
   local xr, yr = x - W / 2, y - H / 2
+  lastXr, lastYr = xr, yr
   local f = focal(W)
   if not clamped then
     local d = sqrt((a.x - X) ^ 2 + (a.y - Y) ^ 2)
@@ -377,7 +379,7 @@ function B.Step(now)
     if settled then
       if cur == probe and not probeRead then
         local a = readCur(now)
-        probeRead = a and { a = a, t = now } or false
+        probeRead = a and { a = a, t = now, xr = lastXr, yr = lastYr } or false
         if not a then log("BP;%d;-", probe.id) end
         track(main, now)
       elseif cur == main then
@@ -385,9 +387,10 @@ function B.Step(now)
         if a then
           local before = mainRead
           yaw, yawAt = y, now
-          mainRead = { a = a, t = now }
+          mainRead = { a = a, t = now, xr = lastXr, yr = lastYr }
           if probeRead and before and abs(before.a - a) < STILL then
-            B.EmitPair(main, (before.a + a) / 2, probe, probeRead.a, abs(before.a - a) / 2)
+            B.EmitPair(main, (before.a + a) / 2, probe, probeRead.a, abs(before.a - a) / 2,
+              { lastXr, lastYr, probeRead.xr, probeRead.yr })
           elseif probeRead then
             log("BP;%d;%.4f;%.4f;%.4f", probe.id, probeRead.a, before and before.a or 0, a)
           end
@@ -404,7 +407,7 @@ function B.Step(now)
 end
 
 -- dos anclas leídas con la cámara quieta: el motor sabe en qué línea estás
-function B.EmitPair(m, am, p, ap, extra)
+function B.EmitPair(m, am, p, ap, extra, raw)
   local Mo = ns.Motor
   if not (Mo and Mo.Bearings) then return end
   local X, Y = where()
@@ -416,7 +419,10 @@ function B.EmitPair(m, am, p, ap, extra)
   stats.pairs = stats.pairs + 1
   Mo.Bearings({ m.x, m.y, am, p.x, p.y, ap, oN, oW, sig })
   if Mo.LogLine then
-    Mo.LogLine(("B2;%d;%.4f;%d;%.4f;%.4f;%.2f;%.2f"):format(m.id, am, p.id, ap, sig, oN, oW))
+    -- y dónde salió cada marcador en pantalla (px desde el centro), para estudiar la distancia por
+    -- la altura del marcador (lo que intenta Forever Dungeon Routes 1.6.1) con datos de verdad
+    local px = raw and ("%.1f;%.1f;%.1f;%.1f;%.3f"):format(raw[1] or 0, raw[2] or 0, raw[3] or 0, raw[4] or 0, pitch or 0) or ""
+    Mo.LogLine(("B2;%d;%.4f;%d;%.4f;%.4f;%.2f;%.2f;%s"):format(m.id, am, p.id, ap, sig, oN, oW, px))
   end
 end
 
