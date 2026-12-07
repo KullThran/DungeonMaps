@@ -65,7 +65,7 @@ local function apply(key)
     ns.MinimapLayer.Refresh(); ns.WorldMapLayer.Update()
   elseif key == "locate" then ns.Refresh()
   elseif key == "bosses" then ns.WorldMapLayer.RefreshLabels(); ns.WorldMapLayer.Update()
-  elseif key == "rares" or key == "patrols" or key == "questMarks" or key == "allies" then
+  elseif key == "rares" or key == "patrols" or key == "route" or key == "questMarks" or key == "allies" then
     -- lo que se pinta en el mapa del mundo y en el minimapa: se vuelve a dibujar ya
     ns.MinimapLayer.Refresh(); ns.WorldMapLayer.Update()
   elseif key == "bossModel" then
@@ -864,6 +864,8 @@ function BUILD.general(page, L, R)
     function() return db().rares ~= false end, function(v) db().rares = v end, "rares")
   L:Check(T("opt_patrols"), T("opt_patrols_tip"),
     function() return db().patrols ~= false end, function(v) db().patrols = v end, "patrols")
+  L:Check(T("opt_route"), T("opt_route_tip"),
+    function() return db().route ~= false end, function(v) db().route = v end, "route")
   L:Check(T("opt_boss_model"), T("opt_boss_model_tip"),
     function() return db().bossModel ~= false end, function(v) db().bossModel = v end, "bossModel")
   L:Check(T("share_check"), T("share_note"),

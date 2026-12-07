@@ -17,6 +17,7 @@ local DEFAULTS = {
   bosses = true,       -- bosses en los mapas (interruptor general de bosses, raros y patrullas)
   rares = true,        -- raros
   patrols = true,      -- rutas de patrulla
+  route = true,        -- la ruta de la mazmorra, de la entrada a cada jefe (Camino.lua)
   bossModel = true,    -- modelo 3D ampliado al pasar el ratón por un boss o raro
   questMarks = true,   -- marcas de las misiones que llevas en los mapas
   giverMarks = true,   -- marcadores de banda sobre quien da la misión elegida y los de al lado

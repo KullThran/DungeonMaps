@@ -467,6 +467,7 @@ end
 
 function B.HideAll(style)
   B.stats[style] = { 0, 0, 0 }
+  if ns.Camino then ns.Camino.HideAll(style) end
   local p = pools[style]
   if not p then return end
   -- al volver a mostrarse, los retratos se piden otra vez (por si el modelo aún no estaba cargado)
@@ -515,6 +516,9 @@ function B.Draw(style, parent, canvas, level, round)
 
   local np, nd, na = 0, 0, 0
   local list = B.List(id)
+
+  -- la ruta de la mazmorra (Camino.lua): lo primero, debajo de patrullas e iconos
+  if ns.Camino then ns.Camino.Draw(style, p.lines, canvas, f, visible, id) end
 
   -- rutas: debajo de los iconos
   if enabled("patrol") then

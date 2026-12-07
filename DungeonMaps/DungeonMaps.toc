@@ -27,6 +27,7 @@ Data\Previews.lua
 Data\LoadScreens.lua
 Data\Anchors.lua
 Data\Bosses.lua
+Data\Routes.lua
 Data\Dungeons.lua
 Data\Levels.lua
 Data\NpcNames.lua
@@ -46,6 +47,7 @@ Sonda.lua
 Locator.lua
 Allies.lua
 BossModel.lua
+Camino.lua
 Bosses.lua
 Contribute.lua
 BossList.lua
