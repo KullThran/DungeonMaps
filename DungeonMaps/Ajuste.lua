@@ -21,6 +21,7 @@ A.MIN_N = 5           -- lecturas que hacen falta (6 incógnitas, 2 números por
 A.RMS_MAX = 6         -- px: si lo que queda sin explicar es más, la cámara se movió o algo leyó mal
 A.SIG_MAX = 30        -- yd: más incierto que esto no sirve
 local lensC, lensS = 1, 0.05   -- la lente que se cree (escala de la focal) y lo que no se sabe de ella
+local priorZ, priorP           -- { valor, error } de la altura de la cámara y de su inclinación, si se saben
 local PX_SIG = 1.5    -- px: lo que se da por error de cada lectura como mínimo (la lente, el redondeo)
 local CLEAN = 3       -- px: con más error medio que esto se busca una lectura mala que quitar
 local NP = 6          -- incógnitas: X, Y, Z, rumbo, inclinación, escala de la lente
@@ -41,7 +42,9 @@ local function project(p, f, ax, ay, az)
   return right * k, yc * k
 end
 
--- residuos (px) de las lecturas en uso, y el de la lente
+-- residuos (px) de las lecturas en uso (las pegadas arriba solo dan la x: o[5] = nil), y los de lo
+-- que ya se sabe (la lente; la altura y la inclinación si se dan). Devuelve cuántos hay y cuántos
+-- son de lecturas.
 local function residuals(p, f, obs, use, out)
   local m = 0
   for i = 1, #obs do
@@ -49,14 +52,18 @@ local function residuals(p, f, obs, use, out)
       local o = obs[i]
       local x, y = project(p, f, o[1], o[2], o[3])
       if not x then x, y = 1e4, 1e4 end
-      out[m + 1], out[m + 2] = x - o[4], y - o[5]
-      m = m + 2
+      m = m + 1
+      out[m] = x - o[4]
+      if o[5] then m = m + 1; out[m] = y - o[5] end
     end
   end
-  out[m + 1] = (p[6] - lensC) / lensS * PX_SIG
+  local mo = m
   m = m + 1
+  out[m] = (p[6] - lensC) / lensS * PX_SIG
+  if priorZ then m = m + 1; out[m] = (p[3] - priorZ[1]) / priorZ[2] * PX_SIG end
+  if priorP then m = m + 1; out[m] = (p[5] - priorP[1]) / priorP[2] * PX_SIG end
   for k = m + 1, #out do out[k] = nil end
-  return m
+  return m, mo
 end
 
 local function sumsq(r, m)
@@ -123,7 +130,7 @@ end
 -- Levenberg-Marquardt desde p (se modifica): devuelve el coste final
 local function fit(p, f, obs, use)
   local r, rt = {}, {}
-  local m = residuals(p, f, obs, use, r)
+  local m, mo = residuals(p, f, obs, use, r)
   local c = sumsq(r, m)
   local lambda = 1e-3
   for _ = 1, 60 do
@@ -158,7 +165,7 @@ local function fit(p, f, obs, use)
     end
     if not better then break end
   end
-  return c, r, m
+  return c, r, m, mo
 end
 
 -- rumbo e inclinación que explican la lectura más lejana desde la posición (X, Y, Z)
@@ -173,17 +180,19 @@ local function aimFrom(obs, f, X, Y, Z)
   end
   local b = atan2(best[2] - Y, best[1] - X)
   local e = atan2(best[3] - Z, bd)
-  local pitch = atan2(best[5], f) - e
+  local pitch = best[5] and atan2(best[5], f) - e or (priorP and priorP[1] or 0.6)
   return wrap(b + atan2(best[4], f * cos(pitch))), pitch
 end
 
--- obs: { { X, Y, Z del ancla, x, y en px desde el centro }, ... }; f: focal en px (lo que se cree);
--- starts: { { X, Y, Z [, rumbo, inclinación] }, ... } sitios de donde partir; lens: { escala, error }
--- de la lente aprendida (si no, 1 ± 5 %).
+-- obs: { { X, Y, Z del ancla, x, y en px desde el centro (y = nil: pegada arriba, solo vale la x) }, ... };
+-- f: focal en px (lo que se cree); starts: { { X, Y, Z [, rumbo, inclinación] }, ... } sitios de donde
+-- partir; lens: { escala, error } de la lente aprendida (si no, 1 ± 5 %); prior: { z = { v, err },
+-- pitch = { v, err } } lo que se sabe de la cámara (hace falta si casi todas solo dan la x).
 -- Devuelve { x, y, z (cámara), yaw, pitch, scale, rms (px), sig (yd), n, used = { índices } }
 -- o nil y el porqué.
-function A.Solve(obs, f, starts, lens)
+function A.Solve(obs, f, starts, lens, prior)
   lensC, lensS = lens and lens[1] or 1, lens and lens[2] or 0.05
+  priorZ, priorP = prior and prior.z, prior and prior.pitch
   if not obs or #obs < A.MIN_N then return nil, "pocas" end
   local bestP, bestC
   local use = {}
@@ -203,33 +212,33 @@ function A.Solve(obs, f, starts, lens)
   -- si no cuadra todo, fuera la lectura sin la que mejor cuadra lo demás (una cada vez, mientras
   -- queden bastantes y quitarla arregle de verdad)
   local n = #obs
-  local c, r, m = fit(p, f, obs, use)
-  local function rmsOf(cost, mm) return sqrt(cost / max(mm - 1, 1)) end
-  while n > A.MIN_N and rmsOf(c, m) > CLEAN do
-    local bi, bp, bc
+  local c, r, m, mo = fit(p, f, obs, use)
+  local function rmsOf(cost, k) return sqrt(cost / max(k, 1)) end
+  while n > A.MIN_N and rmsOf(c, mo) > CLEAN do
+    local bi, bp, bc, bmo
     for i = 1, #obs do
       if use[i] then
         use[i] = false
         local q = {}
         for k = 1, NP do q[k] = p[k] end
-        local ci = fit(q, f, obs, use)
+        local ci, _, _, moi = fit(q, f, obs, use)
         use[i] = true
-        if not bc or ci < bc then bi, bp, bc = i, q, ci end
+        if not bc or ci < bc then bi, bp, bc, bmo = i, q, ci, moi end
       end
     end
-    if not bi or rmsOf(bc, m - 2) > 0.6 * rmsOf(c, m) then break end
+    if not bi or rmsOf(bc, bmo) > 0.6 * rmsOf(c, mo) then break end
     use[bi] = false
     n = n - 1
     p = bp
-    c, r, m = fit(p, f, obs, use)
+    c, r, m, mo = fit(p, f, obs, use)
   end
   local resid = 0
-  for k = 1, m - 1 do resid = resid + r[k] * r[k] end
-  local rms = sqrt(resid / max(m - 1, 1))
+  for k = 1, mo do resid = resid + r[k] * r[k] end
+  local rms = sqrt(resid / max(mo, 1))
   if n < A.MIN_N then return nil, "pocas" end
   -- lo incierto de la posición: el error de las lecturas por (JᵀJ)⁻¹
   local JtJ = normal(p, f, obs, use, r, m)
-  local dof = max(m - NP, 1)
+  local dof = max(mo - NP + (m - mo), 1)
   local s2 = max(resid / dof, PX_SIG * PX_SIG)
   local e1 = solve(JtJ, { 1, 0, 0, 0, 0, 0 }, NP)
   local e2 = solve(JtJ, { 0, 1, 0, 0, 0, 0 }, NP)

@@ -68,6 +68,8 @@ local stats = { reads = 0, pairs = 0, seeks = 0, fixes = 0 }
 local lastRun = RUN
 -- el barrido en curso: lista, por cuál va, lecturas, la lectura del ancla de rumbo al empezar
 local SW = { next = 0, list = nil, i = 0, reads = nil, ref = nil, closing = false }
+-- puntos de vuelo que el juego suelta nada más seguirlos (veces, y los que ya no se intentan)
+local strikes, bad = {}, {}
 
 -- teclas de andar (solo se miran, no se tocan)
 local keys = {}
@@ -183,12 +185,33 @@ local function offAxis(a, X, Y, Z)
 end
 
 local ours
+
+-- El juego ya no sigue nuestro punto de vuelo. Si sigue otra cosa (una misión, un punto tuyo...),
+-- se te deja unos segundos. Si no sigue nada, lo ha soltado él: se pasa a otro sin esperar, y el
+-- que suelta dos veces no se vuelve a intentar. Queda en el registro (BX) qué seguía el juego.
+local function dropped(now)
+  local T = C_SuperTrack
+  local kind, id = Call(T.GetSuperTrackedMapPin)
+  local quest = T.GetSuperTrackedQuestID and Call(T.GetSuperTrackedQuestID)
+  local wp = T.IsSuperTrackingUserWaypoint and Call(T.IsSuperTrackingUserWaypoint)
+  local other = (kind ~= nil and id ~= nil) or (quest and quest ~= 0) or wp and true or false
+  log("BX;%s;%s;%s;%s;%s", cur and cur.id or "-", tostring(kind), tostring(id), tostring(quest), tostring(wp))
+  if other then
+    pausedUntil = now + 3
+  elseif cur then
+    strikes[cur.id] = (strikes[cur.id] or 0) + 1
+    if strikes[cur.id] >= 2 then bad[cur.id] = true end
+  end
+  cur, mode, seekList, seekI = nil, "seek", {}, 0
+  SW.list = nil
+end
+
 local function track(a, now)
   if blocked then return false end
   -- si mientras tanto has elegido seguir otra cosa, no se te quita
   if cur and not ours() then
-    pausedUntil, cur, mode, seekList, seekI = now + 3, nil, "seek", {}, 0
-    return false
+    dropped(now)
+    if now < pausedUntil then return false end
   end
   if not pcall(C_SuperTrack.SetSuperTrackedMapPin, PIN, a.id) then
     blocked = true
@@ -204,7 +227,7 @@ local function pick(lookYaw, X, Y, near, except, posErr)
   local best, bs
   posErr = max(posErr or 200, 15)
   for _, a in ipairs(list) do
-    if a ~= except then
+    if a ~= except and not bad[a.id] then
       local d = sqrt((a.x - X) ^ 2 + (a.y - Y) ^ 2)
       if d >= MIN_DIST and (not near or d <= NEAR) then
         local off = abs(wrap(bearing(a, X, Y) - lookYaw))
@@ -229,7 +252,7 @@ local function buildSeek(X, Y)
     local best, bs
     for _, a in ipairs(list) do
       local d = sqrt((a.x - X) ^ 2 + (a.y - Y) ^ 2)
-      if d >= MIN_DIST then
+      if d >= MIN_DIST and not bad[a.id] then
         local off = abs(wrap(bearing(a, X, Y) - target))
         local s = off + (d < FAR and 0.2 or 0)
         if off < pi / 6 and (not bs or s < bs) then best, bs = a, s end
@@ -311,6 +334,23 @@ local function updateFacing(now, dt)
   end
 end
 
+-- dónde sale el marcador (px desde el centro); pegado arriba solo vale la x (y = nil)
+local function rawRead()
+  local x, y, W, H, clamped = screen()
+  if not x then return nil end
+  if not clamped then return x - W / 2, y - H / 2, W, H end
+  if y >= H - EDGE and x > EDGE and x < W - EDGE then return x - W / 2, nil, W, H end
+  return nil
+end
+
+-- inclinación de la cámara para los barridos: la leída; con los puntos pegados arriba, al menos
+-- lo justo para que el horizonte quede por encima de la pantalla
+local function sweepPitch(W, H, topOnly)
+  local p = pitch or 0.4
+  if topOnly then p = max(p, atan2(H / 2, focal(W)) + rad(5)) end
+  return p
+end
+
 -- ¿estás parado y sin tocar la cámara? (los barridos necesitan las lecturas desde un mismo sitio)
 local function still()
   if button("RightButton") or button("LeftButton") then return false end
@@ -340,20 +380,21 @@ local function learnLens(r, W, H)
 end
 
 -- los puntos de vuelo que deberían salir en pantalla con la cámara como está (de cerca a lejos)
-local function sweepList(X, Y, Z, W, H)
+local function sweepList(X, Y, Z, W, H, p)
   local A = ns.Ajuste
-  if not (A and pitch and yaw) then return nil end
+  if not (A and yaw) then return nil end
   local f = focal(W)
   local zoom = tonumber(Call(GetCameraZoom)) or 0
   local CX, CY = camera(X, Y)
-  local cam = { CX, CY, (Z or cz or 0) + A.HEAD + zoom * sin(pitch), yaw, pitch, 1 }
+  local cam = { CX, CY, (Z or cz or 0) + A.HEAD + zoom * sin(p), yaw, p, 1 }
   local out = {}
   for _, a in ipairs(list) do
-    if a ~= main then
+    if a ~= main and not bad[a.id] then
       local d = sqrt((a.x - CX) ^ 2 + (a.y - CY) ^ 2)
       if d >= MIN_DIST and d <= SWEEP_FAR then
         local x, y = A.Project(cam, f, a.x, a.y, a.z)
-        if x and abs(x) < W / 2 - SWEEP_MARGIN and abs(y) < H / 2 - SWEEP_MARGIN then
+        -- (por encima de la pantalla también: sale pegado arriba con la x buena)
+        if x and abs(x) < W / 2 - SWEEP_MARGIN and y > -H / 2 + SWEEP_MARGIN then
           out[#out + 1] = { a = a, d = d }
         end
       end
@@ -370,15 +411,23 @@ local function sweepSolve(W, H)
   local A, Mo = ns.Ajuste, ns.Motor
   local reads = SW.reads
   local t = {}
-  for _, o in ipairs(reads) do t[#t + 1] = ("%d,%.1f,%.1f"):format(o.id, o[4], o[5]) end
+  local ny = 0
+  for _, o in ipairs(reads) do
+    t[#t + 1] = o[5] and ("%d,%.1f,%.1f"):format(o.id, o[4], o[5]) or ("%d,%.1f,^"):format(o.id, o[4])
+    if o[5] then ny = ny + 1 end
+  end
   local zoom = tonumber(Call(GetCameraZoom)) or 0
   log("BW;%.0f;%.0f;%.1f;%s", W, H, zoom, table.concat(t, ";"))
   if #reads < A.MIN_N then return end
   local X, Y, Z = where()
   local CX, CY = camera(X, Y)
-  local starts = { { CX, CY, (Z or cz or 0) + A.HEAD + zoom * sin(pitch or 0.3), yaw, pitch } }
+  local p0 = SW.pitch
+  local Zc = (Z or cz or 0) + A.HEAD + zoom * sin(p0)
+  local starts = { { CX, CY, Zc, yaw, p0 } }
   if cx then starts[2] = { cx, cy, cz + A.HEAD } end
-  local r, why, rr = A.Solve(reads, focal(W), starts, lensPrior(W, H))
+  -- casi todas pegadas arriba (solo x): la altura y la inclinación, más o menos, de lo que se sabe
+  local prior = ny < 3 and { z = { Zc, 25 }, pitch = { p0, 0.3 } } or nil
+  local r, why, rr = A.Solve(reads, focal(W), starts, lensPrior(W, H), prior)
   if not r then
     log("BF;-;%s;%s", why or "?", rr and ("%d;%.1f;%.1f"):format(rr.n, rr.rms, rr.sig) or "")
     return
@@ -396,12 +445,12 @@ end
 local function sweepStart(now, X, Y, Z)
   SW.next = now + SWEEP_EVERY
   local A = ns.Ajuste
-  local x, y, W, H, clamped = screen()
-  if not (A and x) or clamped then return false end
-  local L = sweepList(X, Y, Z, W, H)
+  local xr, yr, W, H = rawRead()
+  if not (A and xr) then return false end
+  local p = sweepPitch(W, H, yr == nil)
+  local L = sweepList(X, Y, Z, W, H, p)
   if not L or #L + 1 < A.MIN_N then return false end
-  local xr, yr = x - W / 2, y - H / 2
-  SW.list, SW.i, SW.closing = L, 1, false
+  SW.list, SW.i, SW.closing, SW.pitch = L, 1, false, p
   SW.reads = { { main.x, main.y, main.z, xr, yr, id = main.id } }
   SW.ref = { xr, yr }
   if not track(L[1], now) then SW.list = nil return false end
@@ -419,22 +468,22 @@ local function sweepStep(now, settled)
     return
   end
   if not settled then return end
-  local x, y, W, H, clamped = screen()
+  local xr, yr, W, H = rawRead()
   if SW.closing then
     -- de vuelta en el ancla de rumbo: ¿sigue donde estaba?
     SW.list, mode = nil, "track"
-    if x and not clamped and cur == main then
-      local xr, yr = x - W / 2, y - H / 2
-      if abs(xr - SW.ref[1]) <= SWEEP_MOVE and abs(yr - SW.ref[2]) <= SWEEP_MOVE then
+    if xr and cur == main then
+      local dy = (yr and SW.ref[2]) and yr - SW.ref[2] or 0
+      if abs(xr - SW.ref[1]) <= SWEEP_MOVE and abs(dy) <= SWEEP_MOVE and (yr == nil) == (SW.ref[2] == nil) then
         sweepSolve(W, H)
       else
-        log("BW;-;camara;%.1f;%.1f", xr - SW.ref[1], yr - SW.ref[2])
+        log("BW;-;camara;%.1f;%.1f", xr - SW.ref[1], dy)
       end
     end
     return
   end
-  if x and not clamped then
-    SW.reads[#SW.reads + 1] = { cur.x, cur.y, cur.z, x - W / 2, y - H / 2, id = cur.id }
+  if xr then
+    SW.reads[#SW.reads + 1] = { cur.x, cur.y, cur.z, xr, yr, id = cur.id }
   end
   SW.i = SW.i + 1
   local nxt = SW.list[SW.i]
@@ -463,9 +512,9 @@ function B.Step(now)
   if now < pausedUntil then updateFacing(now, dt); return end
   if cur then curFrames = curFrames + 1 end
   if cur and now - curAt > 0.3 and not ours() then
-    -- sigues otra cosa (una misión...): se deja unos segundos y luego se vuelve
-    pausedUntil, cur, mode = now + 3, nil, "seek"
-    return
+    -- sigues otra cosa (una misión...): se deja unos segundos y luego se vuelve; si el juego lo soltó, a otro
+    dropped(now)
+    if now < pausedUntil then return end
   end
   local X, Y, Z, posErr = where()
   local settled = cur and now - curAt >= SETTLE and curFrames >= 2 and not stale(now)
@@ -620,6 +669,7 @@ function B.Start(wx, wy, wz)
   main, mainRead, probe, probeRead = nil, nil, nil, nil
   stats = { reads = 0, pairs = 0, seeks = 0, fixes = 0 }
   SW.next, SW.list = 0, nil
+  strikes, bad = {}, {}
 end
 
 function B.Stop() on = false; cur = nil end
