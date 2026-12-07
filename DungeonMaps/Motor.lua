@@ -330,7 +330,7 @@ local function spreadAll(name)
 end
 
 -- todas las hipótesis alrededor de uno o varios centros { x, y, z, x, y, z, ... }
-local DZ = { 0, -4, 4, -8, 8 }
+local DZ = { 0, -4, 4, -8, 8, -12, 12, -16, 16 }   -- (en Zul'Gurub llegas 15 yd por encima del suelo de los datos)
 local function seedAround(c, sigma)
   local k = floor(#c / 3)
   local n, tries = 0, 0
@@ -1455,9 +1455,11 @@ local function readSpeed()
   return moving and SPEED or 0, false
 end
 
--- ¿al aire libre? El suelo del motor es el de las salas cerradas: fuera (la cala de las Minas,
--- las calles de Stratholme...) no sabe dónde estás, y al volver dentro empieza por la subzona.
+-- ¿al aire libre? En casi todas las mazmorras el suelo del motor es el de las salas cerradas:
+-- fuera no sabe dónde estás, y al volver dentro empieza por la subzona. Las que traen también el
+-- suelo de fuera (D.outdoor: la cala de las Minas, las calles de Stratholme, Zul'Gurub) siguen.
 local function outdoors()
+  if curD and curD.outdoor then return false end
   local o = Call(IsOutdoors)
   if o ~= nil then return o and true or false end
   local i = Call(IsIndoors)
