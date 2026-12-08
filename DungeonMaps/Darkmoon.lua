@@ -153,6 +153,7 @@ for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "CALENDAR_UPDATE_EVENT_LIST" }) do
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event)
+  if ns.Asleep() then return end   -- campo de batalla o arena
   if event == "PLAYER_ENTERING_WORLD" then openCalendar() end
   DM.Invalidate()
   if event == "CALENDAR_UPDATE_EVENT_LIST" then DM.State() end

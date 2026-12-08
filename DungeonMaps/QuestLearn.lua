@@ -851,6 +851,7 @@ for _, e in ipairs({ "QUEST_DETAIL", "QUEST_ACCEPTED", "QUEST_COMPLETE", "QUEST_
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event, a, b)
+  if ns.Asleep() then return end   -- campo de batalla o arena
   if not ns.db then return end
   if event == "QUEST_DETAIL" then onDetail()
   elseif event == "QUEST_ACCEPTED" then onAccepted(ns.Plain(a), ns.Plain(b))

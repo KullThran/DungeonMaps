@@ -785,7 +785,7 @@ local function build()
 
   f:SetScript("OnUpdate", function(_, elapsed)
     wait = wait - (elapsed or 0)
-    if dirty and wait <= 0 then wait = 0.25; paint() end
+    if dirty and wait <= 0 and not ns.Asleep() then wait = 0.25; paint() end
   end)
   placeFrame(f)
   return f

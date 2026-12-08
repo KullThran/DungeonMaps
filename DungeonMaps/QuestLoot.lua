@@ -3360,6 +3360,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "QUEST_LOG_UPDATE", "QUEST_TURNED_IN", "QUE
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event, a, b)
+  if ns.Asleep() then return end   -- campo de batalla o arena
   if event == "SKILL_LINES_CHANGED" then QL.ForgetSkills(); QL.Refresh() return end
   -- la misión elegida deja de marcarse al cogerla (desde ahí la marca el registro) o al entregarla
   if (event == "QUEST_ACCEPTED" or event == "QUEST_TURNED_IN") and (a or b) then

@@ -73,7 +73,7 @@ local RING = { 8149, 10645, 835, 18904 }   -- 5, 20, 30, 35 yd
 local function plates()
   local s = {}
   local list = (C_NamePlate and C_NamePlate.GetNamePlates) and select(2, pcall(C_NamePlate.GetNamePlates)) or nil
-  if type(list) ~= "table" then return "x" end
+  if type(list) ~= "table" or not ns.Open(list) then return "x" end
   for i = 1, math.min(#list, 6) do
     local p = list[i]
     local u = "nameplate" .. i

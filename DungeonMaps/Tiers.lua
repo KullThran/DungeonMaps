@@ -819,6 +819,7 @@ ev:RegisterEvent("QUEST_DATA_LOAD_RESULT")
 ev:RegisterEvent("QUEST_TURNED_IN")
 ev:RegisterEvent("QUEST_ACCEPTED")
 ev:SetScript("OnEvent", function()
+  if ns.Asleep() then return end   -- campo de batalla o arena
   if pending or not (C_Timer and C_Timer.After) then return end
   pending = true
   C_Timer.After(0.3, function()

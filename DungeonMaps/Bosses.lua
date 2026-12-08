@@ -350,6 +350,7 @@ function B.Init()
   f:RegisterEvent("NAME_PLATE_UNIT_ADDED")
   f:RegisterEvent("CHAT_MSG_SYSTEM")
   f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
+    if ns.Asleep() then return end   -- campo de batalla o arena
     if event == "PLAYER_TARGET_CHANGED" then
       onUnitSeen("target")
     elseif event == "UPDATE_MOUSEOVER_UNIT" then

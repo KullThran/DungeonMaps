@@ -130,6 +130,7 @@ function V.Init()
   frame:RegisterEvent("CHAT_MSG_ADDON")
   frame:RegisterEvent("GROUP_ROSTER_UPDATE")
   frame:SetScript("OnEvent", function(_, event, ...)
+    if ns.Asleep() then return end   -- campo de batalla o arena
     if event == "CHAT_MSG_ADDON" then V.OnMessage(...) else shareWithGroup() end
   end)
 end

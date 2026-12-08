@@ -276,6 +276,34 @@ M.FloorAt = function(x, y, z, up, down)
   return floorAt(x, y, z, up or STEP_Z, down or STEP_Z)
 end
 
+-- Un punto del suelo cada `step` yd (y cada 10 yd de altura: una planta encima de otra cuenta
+-- aparte), para que la brújula busque por toda la mazmorra y no solo cerca de lo que cree el
+-- motor. { x1, y1, z1, x2, y2, z2, ... } en coordenadas del motor; se guarda por mapa y paso.
+local floorPts = {}
+function M.FloorPoints(step)
+  if not map then return nil end
+  step = step or 30
+  local key = (mapID or 0) .. ":" .. step
+  if floorPts[key] then return floorPts[key] end
+  local m, seen, out = map, {}, {}
+  local c, zq = m.cell, m.zq
+  for r = 1, m.runs do
+    local y = (m.RY[r] + 0.5) * c
+    local by = floor(y / step)
+    for o = 0, m.RN[r] - 1 do
+      local x = (m.RX[r] + o + 0.5) * c
+      local z = m.RZ[r] + V[byte(m.RS[r], m.RO[r] + o)] * zq
+      local k = (floor(x / step) * 4096 + by) * 512 + floor(z / 10)
+      if not seen[k] then
+        seen[k] = true
+        out[#out + 1] = x; out[#out + 1] = y; out[#out + 1] = z
+      end
+    end
+  end
+  floorPts[key] = out
+  return out
+end
+
 ---------------------------------------------------------------------------
 -- Hipótesis
 ---------------------------------------------------------------------------
@@ -1870,6 +1898,7 @@ M._Ambig = function(n)
 end
 M._Estimate = function() return estX, estY, estZ, spread, share end
 M._Mobs = function() return mobs end
+M._gather = function() return gather() end
 M._P = function() return PX, PY, PW, N end
 M._RT = function() return RT end
 M._Map = function() return map end

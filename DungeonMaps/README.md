@@ -1,7 +1,9 @@
 # Dungeon Maps
 
-**Mapas de mazmorras, bandas y campos de batalla para WoW Forever.** Muestra tu posición
-dentro de las instancias en el minimapa, en el mapa del mundo y en el atlas de su ventana.
+**Mapas de mazmorras y bandas para WoW Forever.** Muestra tu posición dentro de las
+instancias en el minimapa, en el mapa del mundo y en el atlas de su ventana. En los campos de
+batalla y las arenas se aparta: allí el juego ya da el mapa, tu posición y la de los tuyos (sus
+mapas siguen en el atlas).
 
 ## Qué hace
 

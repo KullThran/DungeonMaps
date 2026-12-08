@@ -50,7 +50,11 @@ local function isOpen() return db().bossTrackerOpen ~= false end
 local function call(f, ...)
   if type(f) ~= "function" then return nil end
   local ok, a, b, c, d, e, g, h, i, j, k = pcall(f, ...)
-  if ok then return a, b, c, d, e, g, h, i, j, k end
+  if not ok then return nil end
+  -- los secretos no salen de aquí: en campo de batalla los GUID del grupo lo son, y usarlos de
+  -- clave (r.dead[g]) es convertirlos a texto, un error
+  local P = ns.Plain
+  return P(a), P(b), P(c), P(d), P(e), P(g), P(h), P(i), P(j), P(k)
 end
 
 local function now() return call(GetServerTime) or call(time) or 0 end
@@ -715,6 +719,7 @@ for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "SCENARIO
 end
 ev:SetScript("OnEvent", function(_, e, a1, a2)
   if not ns.db then return end
+  if ns.Asleep() then dirty = true return end   -- campo de batalla o arena: no cuenta nada
   if e == "PLAYER_XP_UPDATE" then
     if trackXP() then dirty = true end
     return

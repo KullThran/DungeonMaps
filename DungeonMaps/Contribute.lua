@@ -589,6 +589,7 @@ function C.Init()
   f:RegisterEvent("PLAYER_REGEN_ENABLED")
   f:RegisterEvent("CHANNEL_UI_UPDATE")
   f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
+    if ns.Asleep() then return end   -- campo de batalla o arena
     if event == "CHAT_MSG_ADDON" then
       onMessage(a1, a2, a3, a4)
     elseif event == "PLAYER_REGEN_ENABLED" then

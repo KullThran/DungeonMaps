@@ -153,7 +153,7 @@ local function raise()
   -- WorldMapFrame:AddOverlayFrame) suben con la capa para no quedar tapados; los del juego, que se
   -- añadieron sin mancha (issecurevariable), no se tocan
   local extra = WorldMapFrame.overlayFrames
-  if type(extra) == "table" and issecurevariable then
+  if type(extra) == "table" and issecurevariable and ns.Open(extra) then
     for i, f in ipairs(extra) do
       if type(f) == "table" and f.SetFrameStrata and not issecurevariable(extra, i) then
         if f:GetFrameStrata() ~= strata then f:SetFrameStrata(strata) end

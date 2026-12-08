@@ -2,7 +2,7 @@
 local ADDON, ns = ...
 
 ns.NAME = "Dungeon Maps"
-ns.VERSION = "1.6.0"
+ns.VERSION = "1.7.0"
 
 -- Los datos (Data/*.lua) se cargan antes; si faltan, el addon sigue funcionando sin mapas
 ns.Maps = ns.Maps or {}
@@ -34,9 +34,19 @@ function ns.IsSecret(v)
   return (not ok) or (r and true or false)
 end
 
--- Devuelve v solo si es legible (no secreto)
+-- ¿Se puede leer esta tabla? En campo de batalla el juego da algunas (la lista de barras de nombre)
+-- que no se pueden recorrer desde un addon: ipairs sobre ellas es un error en cada lectura.
+function ns.Open(t)
+  local f = canaccesstable
+  if type(f) ~= "function" then return true end
+  local ok, r = pcall(f, t)
+  return ok and r and true or false
+end
+
+-- Devuelve v solo si es legible (no secreto, y si es una tabla, que se pueda leer)
 function ns.Plain(v)
   if ns.IsSecret(v) then return nil end
+  if type(v) == "table" and not ns.Open(v) then return nil end
   return v
 end
 
@@ -102,10 +112,26 @@ function ns.MapContains(map, x, y, z)
   return false
 end
 
--- Instancia actual con datos de mapa
+-- En campo de batalla y en arena el addon se aparta: el juego ya da allí el mapa, tu posición y
+-- la de los tuyos, y algunas de sus tablas no se pueden leer desde un addon (con 40 barras de
+-- nombre, miles de errores). Se mira una vez por fotograma como mucho.
+local SLEEP = { pvp = true, arena = true }
+local sleepAt, sleeping = nil, false
+function ns.Asleep()
+  local t = GetTime and GetTime() or 0
+  if t ~= sleepAt then
+    sleepAt = t
+    local _, kind = ns.Call(GetInstanceInfo)
+    sleeping = SLEEP[kind] or false
+  end
+  return sleeping
+end
+
+-- Instancia actual con datos de mapa (en campo de batalla y arena, ninguna: ver ns.Asleep)
 function ns.CurrentInstance()
   local name, instanceType, _, _, _, _, _, instanceID = ns.Call(GetInstanceInfo)
   if not instanceID or instanceType == "none" or not instanceType then return nil end
+  if SLEEP[instanceType] then return nil, nil, instanceType end
   if ns.Maps and ns.Maps[instanceID] then return instanceID, ns.Maps[instanceID], instanceType end
   return nil, nil, instanceType
 end

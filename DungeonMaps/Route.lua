@@ -662,6 +662,7 @@ for _, e in ipairs({ "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_LOG_UPDATE", "Z
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event)
+  if ns.Asleep() then return end   -- campo de batalla o arena
   if event == "PLAYER_ENTERING_WORLD" then
     -- una ruta guardada de una mazmorra que ya no está en los datos: fuera
     local st = state()

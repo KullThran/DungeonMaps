@@ -334,6 +334,7 @@ end
 
 -- cada fotograma con el mapa abierto: solo vuelve a dibujar si algo cambió
 function RM.Update()
+  if ns.Asleep() then return end   -- campo de batalla o arena
   local c = QP() and QP().Canvas and QP().Canvas()
   if not c then return end
   if not same(c, QP().ShownMap(), openMap()) then RM.Draw() end

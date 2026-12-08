@@ -181,6 +181,7 @@ function A.Init()
     ticker:RegisterEvent("CHAT_MSG_ADDON")
     ticker:RegisterEvent("GROUP_ROSTER_UPDATE")
     ticker:SetScript("OnEvent", function(_, event, ...)
+      if ns.Asleep() then return end   -- campo de batalla o arena
       if event == "CHAT_MSG_ADDON" then
         onMessage(...)
       elseif event == "GROUP_ROSTER_UPDATE" then

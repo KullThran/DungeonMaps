@@ -37,7 +37,7 @@ function QM.Name(idx)
   return _G["RAID_TARGET_" .. idx] or ("#" .. idx)
 end
 
-function QM.Enabled() return not (ns.db and ns.db.giverMarks == false) end
+function QM.Enabled() return not (ns.db and ns.db.giverMarks == false) and not ns.Asleep() end
 
 local function npcOf(guid)
   if type(guid) ~= "string" then return nil end
@@ -263,8 +263,8 @@ function QM.Scan()
   if C_NamePlate and C_NamePlate.GetNamePlates then
     local seen = {}
     for _, p in ipairs(Call(C_NamePlate.GetNamePlates) or {}) do
-      local unit = p.namePlateUnitToken or (p.UnitFrame and p.UnitFrame.unit)
-      if unit then seen[p] = true; mark(unit) end
+      local ok, unit = pcall(function() return p.namePlateUnitToken or (p.UnitFrame and p.UnitFrame.unit) end)
+      if ok and type(unit) == "string" and not ns.IsSecret(unit) then seen[p] = true; mark(unit) end
     end
     for plate in pairs(badges) do if not seen[plate] then drop(plate) end end
   end
@@ -276,6 +276,10 @@ for _, e in ipairs({ "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "PLAYER
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event, unit)
+  if ns.Asleep() then   -- en campo de batalla y arena, nada sobre las barras
+    for plate in pairs(badges) do drop(plate) end
+    return
+  end
   if event == "NAME_PLATE_UNIT_ADDED" then mark(unit)
   elseif event == "NAME_PLATE_UNIT_REMOVED" then
     local plate = plateOf(unit)

@@ -1,6 +1,6 @@
 ![Dungeon Maps](https://media.forgecdn.net/attachments/2300/741/dm13_01_banner-png.png)
 
-## Your position inside every dungeon, raid and battleground of WoW Forever
+## Your position inside every dungeon and raid of WoW Forever
 
 Inside instances the game gives addons no coordinates and the minimap goes blank. **Dungeon Maps** works out where you are from the game's navigation distances and shows you on the minimap, on the world map (M) and in its own atlas, on the instance's real floor plan.
 
@@ -15,7 +15,7 @@ Inside instances the game gives addons no coordinates and the minimap goes blank
 
 ![Every dungeon map, whole, with its bosses](https://media.forgecdn.net/attachments/2315/678/dm141_03_map-png.png)
 
-![Every instance of WoW Forever in one atlas](https://media.forgecdn.net/attachments/2315/685/dm141_08_atlas-png.png)
+![Every instance of WoW Forever in one atlas](https://media.forgecdn.net/attachments/2329/967/dm141_08_atlas-png.png)
 
 ![Turn any map into a 3D model](https://media.forgecdn.net/attachments/2315/687/dm141_09_3d-png.png)
 
@@ -55,7 +55,7 @@ Each instance's quests as a journal, sorted into sections (in your log, start in
 
 The game hides your position from addons inside instances, but its navigation system still tells how far you are from the point you are tracking. Dungeon Maps tracks, in turn, flight points whose positions it knows and combines those distances to find you. While you are inside, your tracked point is swapped; it comes back when you leave, and if you track something yourself the locator pauses.
 
-Party members can't be seen unless they also use Dungeon Maps: each one shares the position the addon worked out with the group through addon messages. The game silences those messages during battleground matches.
+Party members can't be seen unless they also use Dungeon Maps: each one shares the position the addon worked out with the group through addon messages. In battlegrounds and arenas the addon stays out of the way: the game already shows the map, you and your team there.
 
 ## How to use it
 
