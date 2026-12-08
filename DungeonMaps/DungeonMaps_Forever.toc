@@ -1,18 +1,18 @@
 ## Interface: 16001
 ## Title: Dungeon Maps
-## Notes: Shows your position on the minimap and on maps of dungeons, raids and battlegrounds.
-## Notes-esES: Muestra tu posición en el minimapa y en los mapas de mazmorras, bandas y campos de batalla.
-## Notes-esMX: Muestra tu posición en el minimapa y en los mapas de calabozos, bandas y campos de batalla.
-## Notes-deDE: Zeigt deine Position auf der Minikarte und auf Karten von Dungeons, Schlachtzügen und Schlachtfeldern.
-## Notes-frFR: Affiche votre position sur la minicarte et sur les cartes des donjons, raids et champs de bataille.
-## Notes-itIT: Mostra la tua posizione sulla minimappa e sulle mappe di spedizioni, incursioni e campi di battaglia.
-## Notes-ptBR: Mostra sua posição no minimapa e nos mapas de masmorras, raides e campos de batalha.
-## Notes-ruRU: Показывает ваше местоположение на миникарте и на картах подземелий, рейдов и полей боя.
-## Notes-koKR: 미니맵과 던전, 공격대, 전장 지도에 내 위치를 표시합니다.
-## Notes-zhCN: 在小地图以及地下城、团队副本和战场地图上显示你的位置。
-## Notes-zhTW: 在小地圖以及地城、團隊副本和戰場地圖上顯示你的位置。
+## Notes: Shows your position on the minimap and on maps of dungeons and raids.
+## Notes-esES: Muestra tu posición en el minimapa y en los mapas de mazmorras y bandas.
+## Notes-esMX: Muestra tu posición en el minimapa y en los mapas de calabozos y bandas.
+## Notes-deDE: Zeigt deine Position auf der Minikarte und auf Karten von Dungeons und Schlachtzügen.
+## Notes-frFR: Affiche votre position sur la minicarte et sur les cartes des donjons et des raids.
+## Notes-itIT: Mostra la tua posizione sulla minimappa e sulle mappe di spedizioni e incursioni.
+## Notes-ptBR: Mostra sua posição no minimapa e nos mapas de masmorras e raides.
+## Notes-ruRU: Показывает ваше местоположение на миникарте и на картах подземелий и рейдов.
+## Notes-koKR: 미니맵과 던전, 공격대 지도에 내 위치를 표시합니다.
+## Notes-zhCN: 在小地图以及地下城和团队副本地图上显示你的位置。
+## Notes-zhTW: 在小地圖以及地城和團隊副本地圖上顯示你的位置。
 ## Author: KullThran
-## Version: 1.6.0
+## Version: 1.7.0
 ## SavedVariables: DungeonMapsDB
 ## AddonCompartmentFunc: DungeonMaps_OnAddonCompartmentClick
 ## Category: Map & Minimap

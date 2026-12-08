@@ -1,5 +1,17 @@
 # Dungeon Maps Changelog
 
+## 1.7.0 (2026-12-08)
+- Your position inside dungeons and raids again. Since a recent WoW Forever build the game no longer gives addons the distance to flight points inside instances, so the old position finder got nothing there. Dungeon Maps now works your position out by itself, from what any player can see: whether and where you walk, the room name, the enemies' nameplates, the bosses you fight, and where the game's navigation marker shows flight points on your screen as you turn the camera. It is still being tuned: the arrow is shown fainter while it is not sure, and the addon never claims a boss or quest spot from it.
+- The compass that reads the navigation marker now understands the marker when it is pressed against any edge of the screen (top, bottom or the sides), so it also works with the camera looking down at your character from far away, and it keeps up with the camera while you turn.
+- New dungeon route: a line from the entrance to each boss in order, along the real floor, drawn on the atlas, the world map and the minimap. The way to the next boss alive is gold with arrows; legs of bosses already down fade. It can be turned off in the options.
+- Your own route: "My route" on the atlas lets you draw your own path over the map (click to add a point, right click to remove the last one), use it instead of the addon's, and send it to your group or guild.
+- Routes also go through open-air parts: Stratholme's streets, Zul'Farrak, Zul'Gurub, the Scarlet Monastery courtyards and more.
+- Every boss tooltip carries one or two practical tips for the fight, in all languages.
+- The boss tracker says which room you are in, under the dungeon name.
+- While you hold a mouse button on the interface (quest tracker, map...), the addon no longer switches the game's flight point marker.
+- Dungeon Maps now steps aside in battlegrounds and arenas: it is made for dungeons and raids, and there it only got in the way.
+- Fixed Lua errors in battlegrounds and inside instances: "attempted to iterate a table that cannot be accessed while tainted" and "attempt to perform string conversion on a secret string value".
+
 ## 1.6.0 (2026-12-05)
 - Holiday quests (Lunar Festival, Midsummer...) and WoW Forever phase quests that you cannot take today go to a new "Out of season" section at the end of the quest panel, folded, dimmed and left out of the totals, with the date they come back; during the holiday they stay in their usual section and say when it ends. The dates come from the game's calendar and, when it has not loaded, from the game's own holiday list. A phase quest counts as open as soon as someone with Dungeon Maps sees it offered.
 - New "Profession" section for quests that need a profession: each one carries the profession's icon before its name (in its tooltip too) and shows your skill against the one the quest needs (green when you have it, amber when you are below, red when you do not have the profession), and the ones you cannot do yet are dimmed and left out of the totals.
