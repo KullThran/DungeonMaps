@@ -44,7 +44,7 @@ local pools = {}        -- estilo -> { layer, pins, dashes, arrows }
 B.stats = {}            -- estilo -> { iconos, trazos de ruta, trazos de flecha } del último dibujo
 local killed = {}       -- encuentro -> true (instancia actual)
 local killedMap, killedDiff, killedName
-local KILLS_GAP = 1800  -- media hora fuera: al volver es otra copia de la mazmorra
+local KILLS_GAP = 3600  -- una hora fuera: al volver es otra copia de la mazmorra (como el rastreador)
 local pending = {}      -- aprendidos que esperan a salir de combate para compartirse
 local registered = false
 
@@ -59,7 +59,10 @@ end
 ---------------------------------------------------------------------------
 -- Datos de la instancia: lista uniforme de marcas
 --   { kind = "boss"/"rare", name, lname, order, enc, at = {{x,y,z}…}, path = {x,y,z,…}|nil, learned, flags }
---   flags (datos): bit 1 = posición aproximada, bit 2 = sin localizar (at vacío hasta aprenderlo)
+--   flags (datos): bit 1 = posición aproximada, bit 2 = sin localizar (at vacío hasta aprenderlo),
+--   bit 4 = encuentro de una criatura rara (Skul, Minero Johnson...): rare = true, sin número, y se
+--   dibuja y se lista con los raros, aparte de los bosses (sigue siendo kind "boss" para sus muertes
+--   y su botín)
 ---------------------------------------------------------------------------
 local cache = {}
 
@@ -76,10 +79,42 @@ local function shotFor(id, enc)
 end
 B.PortraitFor = shotFor
 
+-- Bandas cuyo número de encuentro aún no trae el cliente (flag 8 en Data/Bosses.lua: va el de la
+-- criatura). Al empezar o acabar el combate el juego da el de verdad y su nombre (en el idioma del
+-- juego): se enlaza con el jefe del mismo nombre y se recuerda en db.encAlias[mapa][real] = provisional
+local function provisional(b) return math.floor((tonumber(b[8]) or 0) / 8) % 2 == 1 end
+
+function B.Canon(id, enc, name)
+  if not (id and enc) then return enc end
+  local A = ns.db and type(ns.db.encAlias) == "table" and ns.db.encAlias[id]
+  if type(A) == "table" and A[enc] then return A[enc] end
+  local data = ns.BossData and ns.BossData[id]
+  if not (data and data.bosses) then return enc end
+  for _, b in ipairs(data.bosses) do if b[1] == enc then return enc end end
+  if type(name) ~= "string" or name == "" then return enc end
+  local lc = GetLocale and GetLocale() or ""
+  for _, b in ipairs(data.bosses) do
+    if provisional(b) and (b[3] == name or (type(b[4]) == "table" and b[4][lc] == name)) then
+      if ns.db then
+        ns.db.encAlias = type(ns.db.encAlias) == "table" and ns.db.encAlias or {}
+        ns.db.encAlias[id] = ns.db.encAlias[id] or {}
+        ns.db.encAlias[id][enc] = b[1]
+      end
+      return b[1]
+    end
+  end
+  return enc
+end
+
 local function build(id)
   local list = {}
   local data = ns.BossData and ns.BossData[id]
-  local learned = learnedFor(id) or {}
+  -- lo aprendido con el número de verdad de un jefe que los datos llevan con el provisional, a su sitio
+  local learned = {}
+  for enc, l in pairs(learnedFor(id) or {}) do
+    local k = type(l) == "table" and B.Canon(id, enc, l[4]) or enc
+    if learned[k] == nil or k == enc then learned[k] = l end
+  end
   local have = {}
   if data then
     for _, b in ipairs(data.bosses or {}) do
@@ -98,6 +133,7 @@ local function build(id)
       end
       if not m.display or m.display == 0 then m.display = shotFor(id, b[1]) end
       m.approx = m.flags % 2 == 1 and not m.learned and not m.fromPlayers
+      m.rare = math.floor(m.flags / 4) % 2 == 1 or nil
       m.unlocated = #m.at == 0
       list[#list + 1] = m
       have[b[1]] = true
@@ -105,6 +141,13 @@ local function build(id)
     for _, r in ipairs(data.rares or {}) do
       list[#list + 1] = { kind = "rare", id = r[1], name = r[2], lname = r[3], at = r[4], path = r[5] or nil,
         display = r[6] }
+    end
+  end
+  -- los números de los bosses, seguidos: los encuentros raros no cuentan
+  local n = 0
+  for _, m in ipairs(list) do
+    if m.kind == "boss" then
+      if m.rare then m.order = nil else n = n + 1; m.order = n end
     end
   end
   for enc, l in pairs(learned) do
@@ -128,6 +171,10 @@ function B.List(id)
   return cache[id] or build(id)
 end
 
+-- cómo se enseña una marca: "rare" para los raros y los encuentros raros, "boss" para el resto
+local function look(m) return (m.kind == "rare" or m.rare) and "rare" or "boss" end
+B.Look = look
+
 local function hasSpot(id, enc)
   for _, m in ipairs(B.List(id)) do if m.enc == enc and m.at and #m.at > 0 then return true end end
   return false
@@ -138,7 +185,7 @@ end
 ---------------------------------------------------------------------------
 -- Los derrotados se guardan (ns.db.bossKills = { mid, diff, name, seen, set }) para que sigan
 -- marcados al morir y volver a entrar desde el cadáver, al recargar o al reconectar. Se olvidan
--- si cambia la mazmorra o la dificultad, tras media hora fuera, si la reinicias (el mensaje del
+-- si cambia la mazmorra o la dificultad, tras una hora fuera, si la reinicias (el mensaje del
 -- juego) o si un jefe que dabas por muerto vuelve a pelear (otra copia de la mazmorra).
 local function nowSec() return Call(GetServerTime) or Call(time) or 0 end
 local function diffNow()
@@ -184,12 +231,14 @@ local function onSystemMessage(msg)
   msg = ns.Plain(msg)
   if type(msg) ~= "string" or type(INSTANCE_RESET_SUCCESS) ~= "string" then return end
   if not resetPattern then
-    local pat = INSTANCE_RESET_SUCCESS:gsub("%%s", "")
+    -- el hueco del nombre (%s o %1$s) se aparta, se escapa lo demás y el hueco pasa a (.+)
+    local pat = INSTANCE_RESET_SUCCESS:gsub("%%%d?%$?s", "")
     pat = pat:gsub("[%(%)%.%+%-%*%?%[%]%^%$%%]", "%%%0")
     resetPattern = "^" .. pat:gsub("", "(.+)") .. "$"
   end
   local name = msg:match(resetPattern)
   if not name then return end
+  if B.onReset then B.onReset(name) end
   local s = ns.db and ns.db.bossKills
   if type(s) == "table" and (not s.name or s.name == name) then
     ns.db.bossKills = nil
@@ -223,7 +272,46 @@ local function readLockouts(id)
   saveKills()
 end
 
+-- Los avisos de muerte solo llegan a quien está dentro: un jefe muerto mientras estabas fuera (de
+-- fantasma, desconectado, en un vendedor) se lee del estado de la instancia al volver
+local function reconcile(id)
+  local isComplete = C_RaidLocks and C_RaidLocks.IsEncounterComplete
+  if not (id and type(isComplete) == "function") then return false end
+  local diff, changed = diffNow(), false
+  for _, m in ipairs(B.List(id)) do
+    if m.kind == "boss" and m.enc and not killed[m.enc] then
+      local ok, done = pcall(isComplete, id, m.enc, diff)
+      if ok and ns.Plain(done) == true then killed[m.enc] = true; changed = true end
+    end
+  end
+  if changed then saveKills() end
+  return changed
+end
+
+-- el cadáver de un jefe visto (objetivo, ratón, placa) también cuenta: cubre las muertes cuyo
+-- aviso no llegó. Dentro de las mazmorras el nombre suele ser secreto: entonces no hace nada.
+local function deadBossSeen(id, unit, name)
+  if not Call(UnitIsDead, unit) then return false end
+  local lc = GetLocale and GetLocale() or ""
+  for _, m in ipairs(B.List(id)) do
+    if m.kind == "boss" and m.enc and not killed[m.enc]
+        and (m.name == name or (m.lname and m.lname[lc] == name)) then
+      killed[m.enc] = true
+      saveKills()
+      if B.onKill then B.onKill(m.enc, true) end
+      return true
+    end
+  end
+  return false
+end
+
 function B.IsKilled(enc) return killed[enc] and true or false end
+-- derrotado en esa mazmorra, aunque ya no estés dentro (de fantasma camino del cuerpo): lo guardado
+function B.KilledIn(mid, enc)
+  if killedMap == mid then return killed[enc] and true or false end
+  local s = ns.db and ns.db.bossKills
+  return type(s) == "table" and s.mid == mid and type(s.set) == "table" and s.set[enc] and true or false
+end
 
 ---------------------------------------------------------------------------
 -- Aprender y compartir
@@ -297,6 +385,7 @@ local function onUnitSeen(unit)
   if not id then return end
   local name = ns.Plain(Call(UnitName, unit))
   if type(name) ~= "string" or name == "" then return end
+  if deadBossSeen(id, unit, name) then return end
   local lc = GetLocale and GetLocale() or ""
   for _, m in ipairs(B.List(id)) do
     if m.kind == "boss" and not (m.display and m.display > 0)
@@ -359,13 +448,17 @@ function B.Init()
       if type(a1) == "string" then onUnitSeen(a1) end
     elseif event == "ENCOUNTER_START" then
       -- un jefe que dabas por muerto vuelve a pelear: es otra copia de la mazmorra
-      local enc = tonumber(ns.Plain(a1))
+      local enc = B.Canon(ns.CurrentInstance(), tonumber(ns.Plain(a1)), ns.Plain(a2))
       if enc and killed[enc] then wipe(killed); saveKills() end
-      onEncounterStart(a1, a2)
+      onEncounterStart(enc, a2)
     elseif event == "ENCOUNTER_END" then
       local id = ns.CurrentInstance()
       resetKilled(id)
-      if ns.Plain(a5) == 1 and tonumber(ns.Plain(a1)) then killed[tonumber(ns.Plain(a1))] = true; saveKills() end
+      local enc = B.Canon(id, tonumber(ns.Plain(a1)), ns.Plain(a2))
+      if ns.Plain(a5) == 1 and enc then
+        killed[enc] = true; saveKills()
+        if B.onKill then B.onKill(enc) end
+      end
       flush()
     elseif event == "CHAT_MSG_SYSTEM" then
       onSystemMessage(a1)
@@ -375,7 +468,7 @@ function B.Init()
       flush()
     elseif event == "UPDATE_INSTANCE_INFO" then
       local id = ns.CurrentInstance()
-      if id then resetKilled(id); readLockouts(id) end
+      if id then resetKilled(id); readLockouts(id); reconcile(id) end
     end
   end)
 end
@@ -387,6 +480,7 @@ function B.OnInstanceChanged()
   if id then
     if RequestRaidInfo then pcall(RequestRaidInfo) end
     readLockouts(id)
+    reconcile(id)
   end
 end
 
@@ -411,9 +505,10 @@ local function tooltipFor(self)
   local m = self.mark
   if not (GameTooltip and m) then return end
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-  local c = COLOR[m.kind]
+  local c = COLOR[look(m)]
   GameTooltip:SetText(locName(m), c[1], c[2], c[3])
   if m.kind == "boss" then
+    if m.rare then GameTooltip:AddLine(T("rare"), 0.85, 0.82, 0.75) end
     if m.order then GameTooltip:AddLine(T("boss_n", m.order), 0.85, 0.82, 0.75) end
     if killed[m.enc] then GameTooltip:AddLine(T("boss_defeated"), 0.6, 0.6, 0.6) end
     B.AddTip(m.enc)
@@ -429,7 +524,7 @@ local function tooltipFor(self)
     GameTooltip:AddLine(T("boss_click_loot"), 0.55, 0.85, 0.45, true)
   end
   GameTooltip:Show()
-  ns.BossModel.Show(self, m.display, m.kind)
+  ns.BossModel.Show(self, m.display, look(m))
 end
 
 local function newPin(layer, style)
@@ -541,8 +636,8 @@ function B.Draw(style, parent, canvas, level, round)
     local every = ARROW_EVERY[style] or 90
     for _, m in ipairs(list) do
       local path = m.path
-      if path and (m.kind == "boss" or enabled("rare")) then
-        local c = COLOR[m.kind]
+      if path and (look(m) == "boss" or enabled("rare")) then
+        local c = COLOR[look(m)]
         local npts = #path / 3
         -- cerrar el circuito si acaba cerca de donde empieza
         local closed = npts > 2 and (path[1] - path[#path - 2]) ^ 2 + (path[2] - path[#path - 1]) ^ 2 < 1600
@@ -615,8 +710,8 @@ function B.Draw(style, parent, canvas, level, round)
 
   -- iconos
   for _, m in ipairs(list) do
-    if m.kind == "boss" or enabled("rare") then
-      local size = SIZE[m.kind][style] or 20
+    if look(m) == "boss" or enabled("rare") then
+      local size = SIZE[look(m)][style] or 20
       local dead = m.kind == "boss" and killed[m.enc]
       for k, at in ipairs(m.at) do
         local dx, dy = canvas:Project(at[1], at[2], at[3])
@@ -629,7 +724,7 @@ function B.Draw(style, parent, canvas, level, round)
           pin:ClearAllPoints()
           pin:SetPoint("CENTER", f, "CENTER", dx, -dy)
           pin:SetSize(size, size)
-          local fr = FRAME[m.kind]
+          local fr = FRAME[look(m)]
           local hasPortrait = m.display and m.display > 0 and SetPortraitTextureFromCreatureDisplayID
           if hasPortrait then
             if pin.display ~= m.display then
@@ -683,7 +778,7 @@ end
 function B.Count(id)
   local nb, nr, np = 0, 0, 0
   for _, m in ipairs(B.List(id)) do
-    if m.kind == "boss" then nb = nb + 1 else nr = nr + 1 end
+    if look(m) == "boss" then nb = nb + 1 else nr = nr + 1 end
     if m.path then np = np + 1 end
   end
   return nb, nr, np

@@ -5,8 +5,14 @@
 -- siguiente en dorado y los demás en blanco, cada uno con su retrato redondo a la derecha, y arriba
 -- cuántos van ("2/5"). Bajo la cabecera: el nombre de la instancia y su dificultad, y lo que va de
 -- la visita: las muertes del grupo, la experiencia de los bichos (la de las misiones entregadas
--- dentro no cuenta) y el oro ganado (lo de los vendedores no cuenta), y el tiempo que llevas (se
--- para al caer el último jefe).
+-- dentro no cuenta) y el oro ganado (lo de vendedores y comercios no cuenta), y el tiempo: arranca
+-- con la primera pelea dentro (prepararse en la puerta no cuenta), sigue en la carrera desde el
+-- cementerio y se para al caer el último jefe. Cada jefe muerto lleva su tiempo, "(12:34)".
+-- Debajo, aparte y sin contar en el total, los raros de la mazmorra: apagados hasta que se ven,
+-- plateados y con aviso (chat y sonido) al ver uno vivo, y con la marca al morir.
+-- Una visita sigue al volver a entrar (de fantasma, tras un vendedor) salvo que la acabaras antes
+-- de salir, llevaras más de una hora fuera, la reiniciaran o un jefe muerto vuelva a pelear. De
+-- fantasma camino del cuerpo, el rastreador sigue a la vista fuera.
 -- La idea es la del rastreador de mazmorras de KUI Forever (del mismo autor): se lee lo que da el
 -- juego en los objetivos de la mazmorra (C_ScenarioInfo / C_Scenario) y, si no da nada, los jefes
 -- de Data/Bosses.lua con los que llevas muertos (Bosses.lua). Clic en un jefe: el atlas abierto en
@@ -24,12 +30,13 @@ local WIDTH, HEAD_H, ROW_H, PAD = 236, 34, 22, 10
 local INFO_H = 44                 -- instancia y dificultad, y la fila de muertes, experiencia y oro
 local PORTRAIT = 18               -- retrato del jefe (el de KUI, 15 px, un 20 % más grande)
 local CORNER = 22
-local RUN_GAP = 1800              -- media hora fuera de la instancia: la próxima vez es otra visita
+local RUN_GAP = 3600              -- una hora fuera de la instancia: la próxima vez es otra visita
 local AMBER = { 1, 0.82, 0 }
 local INK = { 0.93, 0.90, 0.84 }
 local INK_DONE = { 0.46, 0.82, 0.40 }
 local INK_DIM = { 0.62, 0.58, 0.52 }
 local BRONZE = { 0.74, 0.56, 0.30 }
+local SILVER = { 0.78, 0.86, 1 }
 local CHECK_FILE = "Interface\\RaidFrame\\ReadyCheck-Ready"
 local MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local NO_PORTRAIT = "Interface\\Icons\\INV_Misc_QuestionMark"
@@ -42,6 +49,7 @@ local CLOCK = "|TInterface\\Icons\\INV_Misc_PocketWatch_01:12:12:0:0:64:64:6:58:
 local frame, dirty, wait, deathWait, clockWait = nil, true, 0, 0, 0
 local rows = {}
 local xpLast, moneyLast, merchantOpen
+local lastDone        -- jefes muertos que se vieron la última vez, en esta sesión y dentro
 
 local function db() return ns.db or {} end
 local function enabled() return db().bossTracker ~= false end
@@ -148,11 +156,19 @@ end
 
 local function norm(s) return (s or ""):lower():gsub("[%s%p]", "") end
 
--- la lista que se pinta: { {name, done, mark = jefe de Data/Bosses.lua o nil}, ... }
+local function killedIn(mid, enc)
+  if not enc then return false end
+  if ns.Bosses.KilledIn then return ns.Bosses.KilledIn(mid, enc) end
+  return ns.Bosses.IsKilled(enc)
+end
+
+-- la lista que se pinta: { {name, done, mark = jefe de Data/Bosses.lua o nil}, ... }; sin los raros
 function DT.Bosses(mid)
-  local ours = {}
+  local ours, rare = {}, {}
   for _, m in ipairs(mid and ns.Bosses.List(mid) or {}) do
-    if m.kind == "boss" then ours[#ours + 1] = m end
+    if m.kind == "boss" then
+      if m.rare then rare[m] = true else ours[#ours + 1] = m end
+    end
   end
   table.sort(ours, function(a, b) return (a.order or 999) < (b.order or 999) end)
   local function nameOf(m) return (m.lname and m.lname[ns.LOCALE]) or m.name or "?" end
@@ -165,12 +181,36 @@ function DT.Bosses(mid)
       byName[norm(nameOf(m))] = m
       byName[norm(m.name)] = byName[norm(m.name)] or m
     end
+    local isRare = {}
+    for m in pairs(rare) do isRare[norm(nameOf(m))] = true; isRare[norm(m.name)] = true end
     for _, b in ipairs(sc) do
-      out[#out + 1] = { name = b.name, done = b.done, mark = byName[norm(b.name)] }
+      if not isRare[norm(b.name)] then
+        out[#out + 1] = { name = b.name, done = b.done, mark = byName[norm(b.name)] }
+      end
     end
   else
     for _, m in ipairs(ours) do
-      out[#out + 1] = { name = nameOf(m), done = ns.Bosses.IsKilled(m.enc), mark = m }
+      out[#out + 1] = { name = nameOf(m), done = killedIn(mid, m.enc), mark = m }
+    end
+  end
+  return out
+end
+
+-- clave de un raro en la visita: e<encuentro> para los encuentros raros, c<criatura> para el resto
+local function rareKey(m) return m.enc and ("e" .. m.enc) or ("c" .. tostring(m.id or m.name)) end
+DT.RareKey = rareKey
+
+-- los raros de la mazmorra, aparte: { {name, done, seen, mark, key, rare = true}, ... }
+function DT.Rares(mid, r)
+  local out = {}
+  if not mid or (ns.db and ns.db.rares == false) then return out end
+  local state = r and type(r.rares) == "table" and r.rares or {}
+  for _, m in ipairs(ns.Bosses.List(mid)) do
+    if m.kind == "rare" or m.rare then
+      local key = rareKey(m)
+      local done = (m.enc and killedIn(mid, m.enc)) or state[key] == "dead"
+      out[#out + 1] = { name = (m.lname and m.lname[ns.LOCALE]) or m.name or "?", done = done and true or false,
+        seen = state[key] ~= nil, mark = m, key = key, rare = true }
     end
   end
   return out
@@ -221,32 +261,54 @@ local function deadNow()
   return set
 end
 
--- la visita de esta instancia: otra si cambia la mazmorra o la dificultad, si llevabas media hora
--- fuera, o si la acabaste y ahora sus jefes están todos vivos (la reiniciaron)
+-- la visita de esta instancia. Es otra si cambia la mazmorra o la dificultad (si una de las dos no
+-- se sabe, no), si la acabaste antes de salir, si llevabas más de una hora fuera (o sin verla), si
+-- un jefe muerto vuelve a pelear dentro (los derrotados se borran: otra copia) o si la acabaste y
+-- ahora sus jefes están todos vivos (la reiniciaron)
+local function otherDiff(a, b) return (a or 0) > 0 and (b or 0) > 0 and a ~= b end
 local function runFor(mid, diff, nDone)
   local r, t = ns.db.bossTrackerRun, now()
-  local fresh = type(r) ~= "table" or r.mid ~= mid or r.diff ~= diff or t - (r.seen or 0) > RUN_GAP
+  local fresh = type(r) ~= "table" or r.mid ~= mid or otherDiff(r.diff, diff)
+    or (r.leftAt and (r.allDone or t - r.leftAt > RUN_GAP))
+    or (not r.leftAt and t - (r.seen or 0) > RUN_GAP)
     or (r.allDone and nDone == 0)
+    or (lastDone and lastDone > 0 and nDone == 0)
   if fresh then
-    r = { mid = mid, diff = diff, start = t, xp = 0, questXP = 0, money = 0, deaths = 0, dead = deadNow() }
+    r = { v = 2, mid = mid, diff = diff, start = t, xp = 0, questXP = 0, money = 0, deaths = 0, dead = deadNow(),
+      kills = {}, rares = {} }
     ns.db.bossTrackerRun = r
     xpLast, moneyLast = readXP(), readMoney()
+  else
+    if r.leftAt then r.leftAt, r.leftAsGhost = nil, nil end
+    if (r.diff or 0) == 0 and diff > 0 then r.diff = diff end
+    -- visitas guardadas antes de que el reloj esperase a la primera pelea
+    if not r.v then r.v, r.clockStart = 2, r.start end
+    r.kills, r.rares = r.kills or {}, r.rares or {}
   end
   r.seen = t
+  lastDone = nDone
   return r
+end
+
+-- el reloj arranca con la primera pelea (o el primer jefe muerto) de la visita
+local function startClock(r)
+  if r and not r.clockStart and not r.allDone then r.clockStart = now(); return true end
+  return false
 end
 
 local function current()
   local r = ns.db and ns.db.bossTrackerRun
-  if DT.inside and type(r) == "table" and r.mid == DT.mid then return r end
+  if type(r) ~= "table" then return nil end
+  if DT.inside and r.mid == DT.mid then return r end
+  if DT.ghostRun and r == DT.ghostRun then return r end
 end
 
 function DT.Run() return current() end
--- segundos de la visita: desde que entraste hasta ahora, o hasta que cayó el último jefe
+-- segundos de la visita: desde la primera pelea hasta ahora, o hasta que cayó el último jefe
 function DT.Elapsed(r)
   r = r or current()
-  if not (r and r.start) then return 0 end
-  return math.max(0, (r.doneAt or now()) - r.start)
+  if not (r and r.clockStart) then return 0 end
+  return math.max(0, (r.doneAt or now()) - r.clockStart)
 end
 function DT.MobsXP(r) r = r or current(); return r and math.max(0, (r.xp or 0) - (r.questXP or 0)) or 0 end
 
@@ -292,6 +354,67 @@ local function trackDeaths()
 end
 DT.TrackDeaths = trackDeaths
 
+-- un jefe muerto: su tiempo en la visita (seen: visto ya muerto, sin aviso; no se sabe cuándo cayó)
+local function onKill(enc, seen)
+  local r = current()
+  if not (r and enc) then return end
+  if not seen then startClock(r) end
+  r.kills = r.kills or {}
+  if not seen and not r.kills[enc] then r.kills[enc] = now() end
+  dirty = true
+end
+DT.OnKill = onKill
+
+---------------------------------------------------------------------------
+-- Raros: el juego dice si una criatura es rara (UnitClassification). Dentro de las mazmorras su
+-- nombre suele ser secreto: entonces solo se sabe cuál es si queda un único raro de la mazmorra
+-- sin ver (o sin matar, si está muerto).
+---------------------------------------------------------------------------
+local RARE_CLASS = { rare = true, rareelite = true }
+
+local function announce(name)
+  ns.Print(T("rare_found", name))
+  if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master") end
+end
+
+function DT.SeeUnit(unit)
+  local r = current()
+  if not (r and DT.inside and unit) then return false end
+  if not RARE_CLASS[call(UnitClassification, unit) or ""] then return false end
+  if call(UnitPlayerControlled, unit) then return false end
+  local corpse = call(UnitIsDead, unit) and true or false
+  local name = call(UnitName, unit)
+  local lc = GetLocale and GetLocale() or ""
+  local list = DT.Rares(DT.mid, r)
+  local hit
+  if type(name) == "string" and name ~= "" then
+    for _, x in ipairs(list) do
+      local m = x.mark
+      if m.name == name or (m.lname and m.lname[lc] == name) or m.name:find(name, 1, true) then hit = x break end
+    end
+  else
+    -- sin nombre: vale si solo queda uno posible
+    local cands = {}
+    for _, x in ipairs(list) do
+      if not x.done and (corpse or not x.seen) then cands[#cands + 1] = x end
+    end
+    if #cands == 1 then hit = cands[1] end
+  end
+  if not hit then return false end
+  r.rares = r.rares or {}
+  local was = r.rares[hit.key]
+  if corpse then
+    if was == "dead" then return false end
+    r.rares[hit.key] = "dead"
+  else
+    if was then return false end
+    r.rares[hit.key] = "seen"
+    announce(hit.name)
+  end
+  dirty = true
+  return true
+end
+
 ---------------------------------------------------------------------------
 -- Marco
 ---------------------------------------------------------------------------
@@ -303,12 +426,14 @@ end
 local function rowTip(self)
   if not (GameTooltip and self.boss) then return end
   GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-  GameTooltip:SetText(self.boss.name, 1, 0.82, 0)
-  if self.boss.done then GameTooltip:AddLine(T("boss_defeated"), 0.6, 0.6, 0.6) end
-  if self.boss.mark and self.boss.mark.enc then ns.Bosses.AddTip(self.boss.mark.enc) end
-  if self.boss.mark and self.boss.mark.enc then GameTooltip:AddLine(T("boss_click_loot"), 0.55, 0.85, 0.45, true) end
+  local b, m = self.boss, self.boss.mark
+  if b.rare then GameTooltip:SetText(b.name, SILVER[1], SILVER[2], SILVER[3]) else GameTooltip:SetText(b.name, 1, 0.82, 0) end
+  if b.rare then GameTooltip:AddLine(T("rare_not_counted"), SILVER[1], SILVER[2], SILVER[3]) end
+  if b.done then GameTooltip:AddLine(T("boss_defeated"), 0.6, 0.6, 0.6) end
+  if m and m.enc then ns.Bosses.AddTip(m.enc) end
+  if self.hasLoot then GameTooltip:AddLine(T("boss_click_loot"), 0.55, 0.85, 0.45, true) end
   GameTooltip:Show()
-  if self.boss.mark and ns.BossModel then ns.BossModel.Show(self, self.boss.mark.display, "boss") end
+  if m and ns.BossModel then ns.BossModel.Show(self, m.display, b.rare and "rare" or "boss") end
 end
 
 -- retrato redondo con un aro de bronce; sin modelo, la interrogación
@@ -382,8 +507,9 @@ local function row(i)
   end)
   r:SetScript("OnClick", function(self)
     local m = self.boss and self.boss.mark
-    if not (m and m.enc and DT.mid and ns.Atlas) then return end
-    ns.Atlas.Show(DT.mid)
+    local mid = DT.shownMid
+    if not (m and self.hasLoot and mid and ns.Atlas) then return end
+    ns.Atlas.Show(mid)
     if ns.Atlas.ShowBossLoot then ns.Atlas.ShowBossLoot(m) end
   end)
   rows[i] = r
@@ -563,6 +689,14 @@ local function build()
   f.line:SetPoint("TOPLEFT", h, "BOTTOMLEFT", PAD, -INFO_H + 3)
   f.line:SetPoint("TOPRIGHT", h, "BOTTOMRIGHT", -PAD, -INFO_H + 3)
   f.line:SetColorTexture(BRONZE[1], BRONZE[2], BRONZE[3], 0.45)
+  -- el título de los raros, aparte de los jefes
+  f.rareHead = f:CreateFontString(nil, "OVERLAY")
+  textStyle(f.rareHead, ns.FONT_TEXT, 11)
+  f.rareHead:SetJustifyH("LEFT")
+  f.rareHead:SetTextColor(SILVER[1], SILVER[2], SILVER[3])
+  f.rareLine = f:CreateTexture(nil, "ARTWORK")
+  f.rareLine:SetHeight(1)
+  f.rareLine:SetColorTexture(SILVER[1], SILVER[2], SILVER[3], 0.30)
   f:Hide()
   DT.frame = f
 end
@@ -570,7 +704,8 @@ end
 local function paintClock(r)
   if not (frame and r) then return end
   frame.clock:SetText(CLOCK .. " " .. clockText(DT.Elapsed(r)))
-  local c = r.doneAt and INK_DONE or INK
+  -- apagado hasta la primera pelea; verde al acabar
+  local c = (r.doneAt and INK_DONE) or (not r.clockStart and INK_DIM) or INK
   frame.clock:SetTextColor(c[1], c[2], c[3])
 end
 
@@ -601,6 +736,44 @@ function DT.Room(mid, map)
   return ns.ZoneLayer.Room(mid, map, x, y, z)
 end
 
+-- de fantasma camino del cuerpo tras soltarte dentro: la visita sigue a la vista fuera
+local function ghostRun()
+  local r = ns.db and ns.db.bossTrackerRun
+  if type(r) ~= "table" or not r.leftAsGhost or r.allDone or not r.leftAt then return nil end
+  if now() - r.leftAt > RUN_GAP or not call(UnitIsGhost, "player") then return nil end
+  return r
+end
+
+-- pinta una fila de jefe o de raro
+local function paintRow(rw, b, y, label, color, r)
+  rw.boss = b
+  rw.mark = b.mark or false   -- el modelo 3D (BossModel.lua) lo identifica por su marca
+  local m = b.mark
+  rw.hasLoot = m and ((m.enc and true) or (m.kind == "rare" and ns.QuestLoot and ns.QuestLoot.RareHasLoot
+    and ns.QuestLoot.RareHasLoot(DT.shownMid, m.id))) or false
+  rw:ClearAllPoints()
+  rw:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -y)
+  rw:SetPoint("RIGHT", frame, "RIGHT", -PAD, 0)
+  rw.num:SetText(label)
+  -- el tiempo en la visita de cada jefe muerto
+  local split = ""
+  local at = b.done and m and m.enc and r and r.kills and r.kills[m.enc]
+  if at and r.clockStart and at >= r.clockStart then
+    split = "  |cff9a9184(" .. clockText(at - r.clockStart) .. ")|r"
+  end
+  rw.name:SetText(b.name .. split)
+  rw.name:SetTextColor(color[1], color[2], color[3])
+  rw.num:SetTextColor(INK_DIM[1], INK_DIM[2], INK_DIM[3])
+  rw.name:SetAlpha((b.done or (b.rare and not b.seen)) and 0.75 or 1)
+  rw.check:SetShown(b.done)
+  setPortrait(rw.portrait, m and m.display, b.done or (b.rare and not b.seen))
+  local ring = b.rare and SILVER or BRONZE
+  rw.portrait.ring:SetColorTexture(ring[1], ring[2], ring[3], 1)
+  rw.portrait:Show()
+  rw:EnableMouse(m ~= nil)
+  rw:Show()
+end
+
 -- se pinta solo si algo cambió (eventos) o cada 2 s; force, ya
 function DT.Update(force)
   if not frame then
@@ -613,32 +786,51 @@ function DT.Update(force)
   local mid, map, kind = ns.CurrentInstance()
   DT.mid = mid
   local inside = kind == "party" or kind == "raid"
-  local list = (enabled() and inside) and DT.Bosses(mid) or {}
   DT.inside = inside and mid ~= nil
+  DT.ghostRun = nil
+  local saved = ns.db.bossTrackerRun
+  if not DT.inside and type(saved) == "table" and not saved.leftAt and mid == nil then
+    -- acabas de salir: se apunta cuándo y si ibas de fantasma (te soltaste dentro)
+    saved.leftAt = math.min(now(), tonumber(saved.seen) or now())   -- seen: la última vez dentro
+    saved.leftAsGhost = (call(UnitIsDeadOrGhost, "player") or call(UnitIsGhost, "player")) and true or nil
+    lastDone = nil
+  end
+  local showMid = DT.inside and mid or nil
+  if not DT.inside and enabled() then
+    local g = ghostRun()
+    if g then DT.ghostRun, showMid, map = g, g.mid, ns.Maps and ns.Maps[g.mid] end
+  end
+  DT.shownMid = showMid
+  local list = (enabled() and showMid) and DT.Bosses(showMid) or {}
   local nDone, nextOne = 0, nil
   for i, b in ipairs(list) do
     if b.done then nDone = nDone + 1 elseif not nextOne then nextOne = i end
   end
   local r
   if DT.inside then
-    local _, _, diffID, diffName = call(GetInstanceInfo)
+    local name, _, diffID, diffName = call(GetInstanceInfo)
     r = runFor(mid, tonumber(diffID) or 0, nDone)
+    r.name = type(name) == "string" and name or r.name
     r.diffName = type(diffName) == "string" and diffName or r.diffName
     r.diffSpecial = special(tonumber(diffID))
     r.allDone = #list > 0 and nDone == #list
     if r.allDone then r.doneAt = r.doneAt or now() else r.doneAt = nil end
     if ns.Bosses.TouchKills then ns.Bosses.TouchKills() end
+  elseif DT.ghostRun then
+    r = DT.ghostRun
   end
-  if #list == 0 or (r and db().bossTrackerClosed == r.start) then frame:Hide() return end
+  local rares = (enabled() and showMid) and DT.Rares(showMid, r) or {}
+  if #list + #rares == 0 or (r and db().bossTrackerClosed == r.start) then frame:Hide() return end
   local h = frame.head
   h.title:SetText(T("bt_title"))
-  h.count:SetText(nDone .. "/" .. #list)
-  local all = nDone == #list
+  h.count:SetText(#list > 0 and (nDone .. "/" .. #list) or "")
+  local all = #list > 0 and nDone == #list
   h.count:SetTextColor(all and INK_DONE[1] or INK[1], all and INK_DONE[2] or INK[2], all and INK_DONE[3] or INK[3])
   frame:Show()
   if not isOpen() then
     for _, row_ in ipairs(rows) do row_:Hide() end
     frame.sub:Hide(); frame.diff:Hide(); frame.clock:Hide(); frame.stats:Hide(); frame.line:Hide()
+    frame.rareHead:Hide(); frame.rareLine:Hide()
     frame:SetHeight(HEAD_H + 4)
     for i = 3, 4 do frame.corners[i]:Hide() end
     return
@@ -646,40 +838,45 @@ function DT.Update(force)
   for i = 3, 4 do frame.corners[i]:SetShown(ns.ForeverArt ~= nil) end
   -- el nombre de la mazmorra y, si se sabe dónde estás, la sala
   local where = (map and ns.MapName and ns.MapName(map)) or ""
-  local room = DT.Room(mid, map)
+  local room = DT.inside and DT.Room(mid, map) or nil
   if room and room ~= "" and room ~= where then
     where = (where ~= "" and (where .. "  ·  ") or "") .. "|cfff2d9a0" .. room .. "|r"
   end
   frame.sub:SetText(where)
   -- arriba a la derecha, el rango de nivel; la dificultad solo si es especial (heroica, mítica...): en
   -- Forever todas las mazmorras son «Normal» y cada banda tiene un solo tamaño
-  local lvl = ns.LevelText(mid)
+  local lvl = ns.LevelText(showMid)
   frame.diff:SetText((r and r.diffSpecial and r.diffName) or lvl or (r and r.diffName) or "")
   frame.sub:Show(); frame.diff:Show(); frame.stats:Show(); frame.line:Show()
   frame.clock:SetShown(r ~= nil)
   if r then paintStats(r); paintClock(r) end
   local y = HEAD_H + 2 + INFO_H + 2
   for i, b in ipairs(list) do
-    local rw = row(i)
-    rw.boss = b
-    rw.mark = b.mark or false   -- el modelo 3D (BossModel.lua) lo identifica por su marca
-    rw:ClearAllPoints()
-    rw:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -y)
-    rw:SetPoint("RIGHT", frame, "RIGHT", -PAD, 0)
-    rw.num:SetText(i .. ".")
-    rw.name:SetText(b.name)
     local c = (b.done and INK_DONE) or (i == nextOne and AMBER) or INK
-    rw.name:SetTextColor(c[1], c[2], c[3])
-    rw.num:SetTextColor(INK_DIM[1], INK_DIM[2], INK_DIM[3])
-    rw.name:SetAlpha(b.done and 0.75 or 1)
-    rw.check:SetShown(b.done)
-    setPortrait(rw.portrait, b.mark and b.mark.display, b.done)
-    rw.portrait:Show()
-    rw:EnableMouse(b.mark ~= nil)
-    rw:Show()
+    paintRow(row(i), b, y, i .. ".", c, r)
     y = y + ROW_H
   end
-  for i = #list + 1, #rows do rows[i]:Hide() end
+  -- los raros, aparte y sin contar en el total
+  if #rares > 0 then
+    y = y + 4
+    frame.rareLine:ClearAllPoints()
+    frame.rareLine:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -y)
+    frame.rareLine:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PAD, -y)
+    frame.rareLine:Show()
+    frame.rareHead:ClearAllPoints()
+    frame.rareHead:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD + 4, -(y + 4))
+    frame.rareHead:SetText(T("bt_rares"))
+    frame.rareHead:Show()
+    y = y + 20
+    for k, b in ipairs(rares) do
+      local c = (b.done and INK_DONE) or (b.seen and SILVER) or INK_DIM
+      paintRow(row(#list + k), b, y, "", c, r)
+      y = y + ROW_H
+    end
+  else
+    frame.rareHead:Hide(); frame.rareLine:Hide()
+  end
+  for i = #list + #rares + 1, #rows do rows[i]:Hide() end
   frame:SetHeight(y + PAD)
 end
 
@@ -714,21 +911,43 @@ function DT.IsShown() return frame and frame:IsShown() or false end
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "SCENARIO_UPDATE", "SCENARIO_CRITERIA_UPDATE",
   "SCENARIO_COMPLETED", "ENCOUNTER_END", "BOSS_KILL", "UPDATE_INSTANCE_INFO", "PLAYER_XP_UPDATE", "PLAYER_MONEY",
-  "MERCHANT_SHOW", "MERCHANT_CLOSED", "QUEST_TURNED_IN", "PLAYER_DEAD", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS" }) do
+  "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRADE_SHOW", "TRADE_CLOSED", "QUEST_TURNED_IN", "PLAYER_DEAD", "PLAYER_UNGHOST",
+  "PLAYER_ALIVE", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "PLAYER_REGEN_DISABLED", "PLAYER_TARGET_CHANGED",
+  "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED" }) do
   pcall(ev.RegisterEvent, ev, e)
+end
+-- los avisos de Bosses.lua: un jefe muerto (su tiempo) y "<mazmorra> se ha reiniciado" (la visita
+-- de fuera se acaba: quien no lo recibe empieza otra cuando un jefe muerto vuelve a pelear)
+ns.Bosses.onKill = function(enc, seen) onKill(enc, seen) end
+ns.Bosses.onReset = function(name)
+  local r = ns.db and ns.db.bossTrackerRun
+  if DT.inside or type(r) ~= "table" or r.allDone then return end
+  if not r.name or r.name == name then ns.db.bossTrackerRun = nil; lastDone = nil; dirty = true end
 end
 ev:SetScript("OnEvent", function(_, e, a1, a2)
   if not ns.db then return end
   if ns.Asleep() then dirty = true return end   -- campo de batalla o arena: no cuenta nada
-  if e == "PLAYER_XP_UPDATE" then
+  if e == "PLAYER_TARGET_CHANGED" or e == "UPDATE_MOUSEOVER_UNIT" or e == "NAME_PLATE_UNIT_ADDED" then
+    if DT.inside then
+      local unit = (e == "PLAYER_TARGET_CHANGED" and "target") or (e == "UPDATE_MOUSEOVER_UNIT" and "mouseover")
+        or ns.Plain(a1)
+      if type(unit) == "string" then DT.SeeUnit(unit) end
+    end
+    return
+  elseif e == "PLAYER_REGEN_DISABLED" then
+    -- la primera pelea dentro pone en marcha el reloj
+    if DT.inside and startClock(current()) then dirty = true end
+    return
+  elseif e == "PLAYER_XP_UPDATE" then
     if trackXP() then dirty = true end
     return
   elseif e == "PLAYER_MONEY" then
     if trackMoney() then dirty = true end
     return
-  elseif e == "MERCHANT_SHOW" then
+  elseif e == "MERCHANT_SHOW" or e == "TRADE_SHOW" then
+    -- lo que cambia de manos en un vendedor o un comercio no es oro ganado
     merchantOpen = true; moneyLast = readMoney(); return
-  elseif e == "MERCHANT_CLOSED" then
+  elseif e == "MERCHANT_CLOSED" or e == "TRADE_CLOSED" then
     merchantOpen = false; moneyLast = readMoney(); return
   elseif e == "QUEST_TURNED_IN" then
     -- la experiencia de las misiones entregadas dentro no es de bichos
@@ -740,7 +959,7 @@ ev:SetScript("OnEvent", function(_, e, a1, a2)
     return
   end
   dirty = true
-  if e == "PLAYER_ENTERING_WORLD" then xpLast, moneyLast = readXP(), readMoney() end
+  if e == "PLAYER_ENTERING_WORLD" then xpLast, moneyLast, lastDone = readXP(), readMoney(), nil end
   -- los objetivos del juego llegan un poco después del evento
   if C_Timer and C_Timer.After then
     C_Timer.After(0.3, function() dirty = true end)
@@ -756,7 +975,7 @@ ev:SetScript("OnUpdate", function()
     if trackDeaths() then dirty = true end
   end
   -- el reloj, cada segundo
-  if DT.inside and t >= clockWait and frame and frame:IsShown() and isOpen() then
+  if (DT.inside or DT.ghostRun) and t >= clockWait and frame and frame:IsShown() and isOpen() then
     clockWait = t + 1
     paintClock(current())
   end

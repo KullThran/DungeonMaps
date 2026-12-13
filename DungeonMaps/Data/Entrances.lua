@@ -1,5 +1,5 @@
 -- Dungeon Maps: entrada de cada instancia (generado por tools/find_entrances.py; no se toca a mano).
--- Fuente: Map.db2, UiMapAssignment.db2 y UiMap.db2 de la build wowf 1.60.1.71139.
+-- Fuente: Map.db2, UiMapAssignment.db2 y UiMap.db2 de la build wowf 1.60.1.71346.
 -- Entrances[mapa] = { uiMap, x, y }: el sitio de fuera adonde va el cadáver (junto a la puerta).
 
 local _, ns = ...

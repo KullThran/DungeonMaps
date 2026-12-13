@@ -1594,11 +1594,44 @@ function O.Init()
   if not panel then buildSettingsPanel() end
 end
 
+-- la ventana se construye de una vez (todas las pestañas y las tarjetas del atlas), y en combate el
+-- juego corta el script que tarda demasiado («script ran too long»). Por eso se construye escondida
+-- fuera de combate poco después de entrar; si la pides en combate antes de eso, se abre al acabar.
+local pendingTab
+local function inCombat() return InCombatLockdown and InCombatLockdown() and true or false end
+
+function O.Prebuild()
+  if frame or inCombat() then return end
+  build()
+  frame:Hide()
+end
+
+local regen = CreateFrame("Frame")
+regen:RegisterEvent("PLAYER_REGEN_ENABLED")
+regen:SetScript("OnEvent", function(_, event)
+  if event ~= "PLAYER_REGEN_ENABLED" then return end
+  if frame then return end
+  local tab = pendingTab
+  pendingTab = nil
+  if tab == "atlas" and ns.Atlas and ns.Atlas.Toggle then ns.Atlas.Toggle()
+  elseif tab then O.Open(tab ~= true and tab or nil)
+  else O.Prebuild() end
+end)
+
+-- devuelve si la ventana se abrió (en combate y sin construir, se queda para después)
 function O.Open(tab)
-  if not frame then build() end
+  if not frame then
+    if inCombat() then
+      if not pendingTab then ns.Print(T("open_after_combat")) end
+      pendingTab = tab or true
+      return false
+    end
+    build()
+  end
   if tab and pages[tab] then current = tab end
   frame:Show()
   if tab and pages[tab] then selectTab(tab) end
+  return true
 end
 
 function O.Toggle()

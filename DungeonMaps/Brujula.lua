@@ -81,6 +81,8 @@ local blocked = false        -- el juego no deja cambiar de objetivo: no se insi
 local pausedUntil = 0
 local stats = { reads = 0, solves = 0, fails = 0, fixes = 0 }
 local lastRun = RUN
+local BACK_RATIO = 4.5 / 7   -- andar hacia atrás: 4,5 yd/s frente a 7 corriendo
+local LOG_EVERY = 5          -- la línea "B;" del registro (estado): antes cada 0,5 s y llenaba un tercio
 local inset, insetX = INSET, nil   -- arriba y abajo; a los lados (nil: el mismo)
 -- distancias al borde vistas (al décimo de px) y qué puntos las dieron, por borde y pantalla
 local edgeSeen = { key = nil, y = {}, x = {} }
@@ -186,8 +188,10 @@ local function screen()
   local s1 = Call(nav.GetEffectiveScale, nav)
   local s2 = UIParent and Call(UIParent.GetEffectiveScale, UIParent)
   if type(s1) == "number" and type(s2) == "number" and s2 > 0 then x, y = x * s1 / s2, y * s1 / s2 end
+  -- nil si el juego no lo dice (o llega secreto): entonces lo decide la posición (kindOf)
   local clamped = Call(C_Navigation.WasClampedToScreen)
-  return x, y, W, H, clamped and true or false
+  if clamped ~= nil then clamped = clamped and true or false end
+  return x, y, W, H, clamped
 end
 
 -- lo que el juego pone por encima de todo lo seguido (el marcador enseña eso), o nil
@@ -441,6 +445,16 @@ end
 
 local function kindOf(xr, yr, W, H, clamped, id)
   local A = ns.Ajuste
+  if clamped == nil then
+    -- sin saberlo del juego: pegado si cae a poco más del margen de un borde
+    local m = math.max(inset, insetX or inset) + 2
+    clamped = W / 2 - abs(xr) <= m or H / 2 - abs(yr) <= m
+    if not clamped then return A.FREE end
+    local d, k = W / 2 - abs(xr), A.SIDE
+    if H / 2 - yr < d then d, k = H / 2 - yr, A.TOP end
+    if H / 2 + yr < d then k = A.LOW end
+    return k   -- (no se aprende el margen de una lectura dudosa)
+  end
   if not clamped then return A.FREE end
   local d, k = W / 2 - abs(xr), A.SIDE
   if H / 2 - yr < d then d, k = H / 2 - yr, A.TOP end
@@ -736,7 +750,7 @@ function B.Step(now)
   lastNow = now
   if job then B.SolveJob() end
   if now >= nextLog then
-    nextLog = now + 0.5
+    nextLog = now + LOG_EVERY
     log("B;%s;%s;%s;%s;%d", mode, yaw and ("%.3f"):format(yaw) or "-", facing and ("%.3f"):format(facing) or "-",
       cur and cur.id or "-", #win)
   end
@@ -753,16 +767,18 @@ end
 -- cuánto te has movido (yd del motor: x este, y sur), o nil si no se sabe hacia dónde
 function B.Odometer(speed, dt)
   if not on or not dt or dt <= 0 then return nil end
-  if speed and speed > 0.1 then lastRun = speed end
   if speed == 0 or (speed and speed <= 0.1) then return 0, 0 end
   local R, L = button("RightButton"), button("LeftButton")
   local fwd = keys.fwd or keys.auto or keys.steer or (R and L)
   local sl, sr = keys.sl or (R and keys.tl), keys.sr or (R and keys.tr)
   local fx = (fwd and 1 or 0) - (keys.back and 1 or 0)
   local sx = (sl and 1 or 0) - (sr and 1 or 0)
+  -- la velocidad de correr se aprende solo andando hacia delante (hacia atrás se va más despacio)
+  if speed and speed > 0.1 and fx > 0 then lastRun = speed end
   if not speed then
+    -- en combate la velocidad es secreta: la de correr aprendida (hacia atrás, la de retroceder)
     if fx == 0 and sx == 0 then return nil end
-    speed = lastRun
+    speed = fx < 0 and lastRun * BACK_RATIO or lastRun
   end
   if not facing then return nil end
   local rel = (fx == 0 and sx == 0) and 0 or atan2(sx, fx)

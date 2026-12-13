@@ -74,6 +74,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
     end
     ns.db = DungeonMapsDB
     ns.SetLanguage(ns.db.language)
+    if not ns.allLanguages then ns.TrimLanguages() end   -- (las pruebas los auditan todos)
     if not next(ns.Maps) then ns.Print(T("no_data")) end
     ns.WorldMapLayer.Hook()
     ns.WorldMapLayer.RegisterOpenMap()
@@ -86,8 +87,15 @@ events:SetScript("OnEvent", function(_, event, arg1)
     ns.Version.Init()
   elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
     C_Timer.After(1, refresh)
+    -- en campo de batalla o arena, una vez por sesión y sin decir nada: qué está manchado
+    -- (los errores de taint de allí no traen traza; se mira con /dmaps taint o en el archivo guardado)
+    C_Timer.After(20, function()
+      if ns.Asleep() and not ns.taintScanned then ns.taintScanned = true; ns.TaintScan(true) end
+    end)
     if event == "PLAYER_ENTERING_WORLD" then ns.Version.OnLogin(); ns.Contribute.OnLogin()
       ns.Options.ApplyDefaultKey()
+      -- la ventana, escondida y fuera de combate: abrirla luego en combate ya no tiene que construirla
+      C_Timer.After(3, ns.Options.Prebuild)
       ns.RebuildClassArrows()
       if ns.db.welcomed then ns.Welcome.OfferShareNotice() else ns.Welcome.Offer() end
     end
@@ -107,6 +115,76 @@ local function findMap(query)
     if m.name:lower():find(query, 1, true) or ns.MapName(m):lower():find(query, 1, true) then return id end
   end
 end
+
+---------------------------------------------------------------------------
+-- Diagnóstico de taint (/dmaps taint): qué variables del juego ha manchado el addon. El juego no
+-- da la traza de los errores con secretos (en campo de batalla), así que se buscan las manchas:
+-- las globales y los campos de las tablas de Blizzard (dos niveles) que issecurevariable dice
+-- escritos por DungeonMaps. Va a trozos para no congelar el juego; guarda el resultado en
+-- DungeonMapsDB.taintScan para leerlo después.
+---------------------------------------------------------------------------
+local OWN_GLOBALS = { DungeonMapsDB = true, SLASH_DUNGEONMAPS1 = true, SLASH_DUNGEONMAPS2 = true,
+  SLASH_DUNGEONMAPS3 = true, BINDING_HEADER_DUNGEONMAPS = true, BINDING_NAME_DUNGEONMAPS_OPTIONS = true,
+  DungeonMaps_ToggleOptions = true, DungeonMaps_OnAddonCompartmentClick = true }
+local scanning = false
+local function taintScan(quiet)
+  if scanning then return end
+  if type(issecurevariable) ~= "function" then ns.Print("issecurevariable: no está") return end
+  scanning = true
+  local found, seen, queue = {}, { [_G] = true }, {}
+  local function check(t, k, path, depth)
+    local ok, secure, by = pcall(issecurevariable, t, k)
+    if not ok then return end
+    local name = type(k) == "string" and k or ("[" .. tostring(k) .. "]")
+    if not secure and by == ADDON and not (depth == 0 and OWN_GLOBALS[k]) then
+      found[#found + 1] = path .. name
+    end
+    -- solo se baja por tablas de Blizzard (las nuestras están manchadas por fuerza)
+    if secure and depth < 2 then
+      local ok2, v = pcall(rawget, t, k)
+      if ok2 and type(v) == "table" and not seen[v] and ns.Open(v) then
+        seen[v] = true
+        queue[#queue + 1] = { v, path .. name .. ".", depth + 1 }
+      end
+    end
+  end
+  local keys = {}
+  for k in pairs(_G) do keys[#keys + 1] = k end
+  for _, k in ipairs(keys) do queue[#queue + 1] = { _G, "", 0, k } end
+  local qi, n = 1, 0
+  local function step()
+    local budget = 4000
+    while qi <= #queue and budget > 0 do
+      local job = queue[qi]
+      qi = qi + 1
+      if job[4] ~= nil then
+        check(job[1], job[4], job[2], job[3]); budget = budget - 1; n = n + 1
+      else
+        local t = job[1]
+        local ok, ks = pcall(function()
+          local l = {}
+          for k in pairs(t) do l[#l + 1] = k; if #l > 3000 then break end end
+          return l
+        end)
+        if ok then
+          for _, k in ipairs(ks) do check(t, k, job[2], job[3]); n = n + 1 end
+          budget = budget - #ks
+        end
+      end
+    end
+    if qi <= #queue then C_Timer.After(0, step) return end
+    scanning = false
+    local _, kind = Call(GetInstanceInfo)
+    ns.db.taintScan = { at = date and date("%Y-%m-%d %H:%M:%S") or "", where = tostring(kind), checked = n, found = found }
+    if quiet then return end
+    ns.Print("taint: %d variables miradas, %d manchadas por el addon", n, #found)
+    for i = 1, math.min(#found, 25) do ns.Print("  %s", found[i]) end
+    if #found > 25 then ns.Print("  ... y %d más (en DungeonMapsDB.taintScan)", #found - 25) end
+  end
+  if not quiet then ns.Print("taint: buscando…") end
+  step()
+end
+ns.TaintScan = taintScan
 
 local function help()
   local rows = {
@@ -239,6 +317,8 @@ SlashCmdList.DUNGEONMAPS = function(msg)
     if r:find("^br") or r:find("^comp") then ns.Sonda.StartCompass()
     elseif r:find("^pu") or r:find("^way") or r:find("^po") then ns.Sonda.StartWaypoint()
     else ns.Sonda.Start() end
+  elseif cmd == "taint" then
+    taintScan()
   elseif cmd == "debug" then
     ns.db.debug = not ns.db.debug
     ns.Print(T("debug", yesno(ns.db.debug)))

@@ -315,10 +315,10 @@ local function fit(p, f, obs, use)
   return c, r, m, mo
 end
 
--- rumbo e inclinación que explican la lectura más lejana desde la posición (X, Y, Z)
 -- (para la brújula) dónde saldría un punto desde la cámara p = { X, Y, Z, rumbo, inclinación, escala }
 function A.Project(p, f, ax, ay, az) return project(p, f, ax, ay, az) end
 
+-- rumbo e inclinación que explican la lectura más lejana desde la posición (X, Y, Z)
 local function aimFrom(obs, f, X, Y, Z)
   local best, bd
   for _, o in ipairs(obs) do
@@ -337,12 +337,6 @@ local function aimFrom(obs, f, X, Y, Z)
   return wrap(b + atan2(x, f * cos(pitch))), pitch
 end
 
--- obs: { { X, Y, Z del ancla, x, y en px desde el centro (y = nil y edge = su altura: pegada al borde) }, ... };
--- f: focal en px (lo que se cree); starts: { { X, Y, Z [, rumbo, inclinación] }, ... } sitios de donde
--- partir; lens: { escala, error } de la lente aprendida (si no, 1 ± 5 %); prior: { z = { v, err },
--- pitch = { v, err } } lo que se sabe de la cámara (hace falta si casi todas solo dan la x).
--- Devuelve { x, y, z (cámara), yaw, pitch, scale, rms (px), sig (yd), n, used = { índices } }
--- o nil y el porqué.
 -- rumbo e inclinación de la cámara en (X, Y, Z) que mejor explican lecturas de todas partes: se
 -- prueban 24 rumbos y 6 inclinaciones (cada lectura cuenta como mucho GRID_CAP px); los dos mejores
 -- que difieran en más de 30°
@@ -382,6 +376,12 @@ function A.Pivot(X, Y, Z, yaw, pitch, d)
   return X + d * cp * cos(yaw), Y + d * cp * sin(yaw), Z - d * sin(pitch)
 end
 
+-- obs: { { X, Y, Z del ancla, x, y en px desde el centro (y = nil y edge = su altura: pegada al borde) }, ... };
+-- f: focal en px (lo que se cree); starts: { { X, Y, Z [, rumbo, inclinación] }, ... } sitios de donde
+-- partir; lens: { escala, error } de la lente aprendida (si no, 1 ± 5 %); prior: { z = { v, err },
+-- pitch = { v, err } } lo que se sabe de la cámara (hace falta si casi todas solo dan la x).
+-- Devuelve { x, y, z (cámara), yaw, pitch, scale, rms (px), sig (yd), n, used = { índices } }
+-- o nil y el porqué.
 function A.Solve(obs, f, starts, lens, prior)
   lensC, lensS = lens and lens[1] or 1, lens and lens[2] or 0.05
   priorZ, priorP = prior and prior.z, prior and prior.pitch

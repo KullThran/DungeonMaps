@@ -13,7 +13,6 @@ ns.Sonda = S
 
 local DUR, EVERY = 40, 0.2
 local running, t0, acc, out
-local keys = {}
 
 -- un valor cualquiera en pocas letras: - nada, s secreto, x error
 local function v(x)

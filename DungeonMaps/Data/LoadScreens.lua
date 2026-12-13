@@ -51,8 +51,8 @@ ns.LoadScreens = {
   [3065] = { 7963781, 16 / 9, { 0.000, 0.164, 1.000, 0.836 } },   -- The Hall of Thanes
 }
 
--- instancias que constan en WoW Forever (diario de mazmorras, colas de campos de batalla o las
--- clásicas originales); las demás llevan candado en el atlas
+-- instancias que constan en WoW Forever y se pueden visitar (diario de mazmorras, colas de campos
+-- de batalla, las mazmorras clásicas y las bandas abiertas); las demás llevan candado en el atlas
 ns.ForeverConfirmed = {
   [30] = true,   -- Alterac Valley
   [33] = true,   -- Shadowfang Keep
@@ -71,21 +71,16 @@ ns.ForeverConfirmed = {
   [230] = true,   -- Blackrock Depths
   [249] = true,   -- Onyxia's Lair
   [289] = true,   -- Scholomance
-  [309] = true,   -- Zul'Gurub
   [329] = true,   -- Stratholme
   [349] = true,   -- Maraudon
   [389] = true,   -- Ragefire Chasm
-  [409] = true,   -- Molten Core
   [429] = true,   -- Dire Maul
-  [469] = true,   -- Blackwing Lair
   [489] = true,   -- Warsong Gulch
-  [509] = true,   -- Ruins of Ahn'Qiraj
   [529] = true,   -- Arathi Basin
-  [531] = true,   -- Ahn'Qiraj Temple
-  [533] = true,   -- Naxxramas
   [2959] = true,   -- City of Dalaran
   [2970] = true,   -- The Drowned City
   [2974] = true,   -- Blackmaw Hold
+  [2981] = true,   -- Hyjal Summit
   [2994] = true,   -- Alcaz Prison
   [2997] = true,   -- Darkspear Islands
   [2998] = true,   -- Excavation Site: Wetlands
@@ -93,4 +88,9 @@ ns.ForeverConfirmed = {
   [3001] = true,   -- The Shaper's Terrace
   [3039] = true,   -- Krol'dok Stronghold
   [3065] = true,   -- The Hall of Thanes
+}
+
+-- abiertas en Forever pero sin plano todavía (sus archivos van cifrados en el cliente)
+ns.PendingMaps = {
+  [3052] = { name = "The Barrow Deeps", kind = 2, lname = {deDE = "Die Tiefengrabhügel", esES = "Cavernas del Túmulo", esMX = "Las Cavernas del Túmulo", frFR = "Les profondeurs des Saisons", koKR = "지하굴", ptBR = "Profundezas Tumulares", ruRU = "Обитель", zhCN = "深穴", zhTW = "地深獸穴"} },
 }

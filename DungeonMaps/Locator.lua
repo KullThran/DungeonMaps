@@ -70,6 +70,9 @@ local compass = false        -- la brújula (Brujula.lua) lleva el seguimiento m
 local motorRules             -- (más abajo) ¿manda el motor propio?
 
 local driver = CreateFrame("Frame")
+-- sin brújula y sin ninguna distancia en este tiempo, se deja de medir (ver el bucle)
+local GIVE_UP = 10
+local distStart = 0
 driver:Hide()
 
 ---------------------------------------------------------------------------
@@ -446,6 +449,18 @@ driver:SetScript("OnUpdate", function()
     end
     return
   end
+  -- sin brújula y sin una sola distancia en GIVE_UP s: el juego no las da (dentro de las instancias,
+  -- desde el parche de diciembre). Se devuelve lo que seguías y el marcador del juego en vez de ir
+  -- cambiando de punto de vuelo para nada; el motor, si la instancia tiene sus datos, sigue solo.
+  if not lastGoodAt and now - distStart > GIVE_UP then
+    restoreTracking(saved)
+    saved = nil
+    setMarkerHidden(false)
+    current, previous = nil, nil
+    driver:Hide()
+    status, paused = (ns.Motor and ns.Motor.IsRunning() and T("motor_calc")) or T("motor_none"), false
+    return
+  end
   local ok, err = pcall(step, now)
   if not ok then
     blockedUntil = now + 1
@@ -470,9 +485,9 @@ function L.Floor(z, fixed)
 end
 
 function L.Start(id, map)
-  floorZ = nil
-  if not map then return false end
+  if not map then floorZ = nil return false end
   if running and mapID == id then return true end
+  floorZ = nil
   if running then L.Stop() end
   local Mo = ns.Motor
   local motorOn = Mo and Mo.Start(id)
@@ -501,6 +516,7 @@ function L.Start(id, map)
   end
   anchorsOff = false
   lastGoodAt, lastAnchorAt = nil, 0
+  distStart = GetTime()
   local spread = max(b[3] - b[1], b[4] - b[2]) / 2 + 50
   resetFilter(cx, cy, map.zmid or 0, spread)
   byId = {}
@@ -524,7 +540,8 @@ function L.Stop()
   if not running then return end
   running, mapID = false, nil
   holding = false
-  if ns.Motor then ns.Motor.Stop() end
+  -- al salir de la instancia, el suelo descodificado del motor se suelta (Naxxramas pasa de 190 000 casillas)
+  if ns.Motor then (ns.Motor.Release or ns.Motor.Stop)() end
   if compass then ns.Brujula.Stop() end
   driver:Hide()
   if anchorsOff and not compass then anchorsOff = false; status = T("stopped"); return end

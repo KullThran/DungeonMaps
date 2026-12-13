@@ -388,6 +388,11 @@ local function lockTooltip(owner)
   UI.tooltip(owner, T("unconfirmed"), T("unconfirmed_tip"))
 end
 
+-- abierta en Forever pero sin plano todavía (Data/LoadScreens.lua, ns.PendingMaps)
+local function pendingTooltip(owner)
+  UI.tooltip(owner, T("pending_map"), T("pending_map_tip"))
+end
+
 ---------------------------------------------------------------------------
 -- Datos
 ---------------------------------------------------------------------------
@@ -397,6 +402,13 @@ local function collect()
     local name = ns.MapName(m)
     entries[#entries + 1] = { id = id, map = m, name = name, kind = kindOf(m), locked = unconfirmed(id),
       level = ns.Levels and ns.Levels[id], search = (name .. " " .. (m.name or "")):lower() }
+  end
+  for id, m in pairs(ns.PendingMaps or {}) do
+    if not (ns.Maps and ns.Maps[id]) then
+      local name = ns.MapName(m)
+      entries[#entries + 1] = { id = id, map = m, name = name, kind = kindOf(m), pending = true,
+        level = ns.Levels and ns.Levels[id], search = (name .. " " .. (m.name or "")):lower() }
+    end
   end
 end
 
@@ -472,7 +484,7 @@ local function paintCard(e)
       c.bar:SetAlpha(on and 1 or 0.5)
     end
   end
-  local soft = e.locked and not (on or c.hover)
+  local soft = (e.locked or e.pending) and not (on or c.hover)
   c.name:SetTextColor(unpack(on and { 1, 1, 1 } or (c.hover and UI.AMBER) or (soft and UI.INK_SOFT or UI.INK)))
   c.here:SetShown(here)
   if e.gcard then
@@ -566,7 +578,12 @@ local function buildCard(parent, e)
   c.name:SetText(e.name)
   c:SetScript("OnEnter", function() c.hover = true; paintCard(e) end)
   c:SetScript("OnLeave", function() c.hover = false; paintCard(e) end)
-  c:SetScript("OnClick", function() UI.click(); A.Select(e.id) end)
+  if e.pending then
+    c:SetScript("OnClick", function() UI.click() end)
+    pendingTooltip(c)
+  else
+    c:SetScript("OnClick", function() UI.click(); A.Select(e.id) end)
+  end
   if e.locked then lockTooltip(c) end
   e.card = c
 end
@@ -610,13 +627,20 @@ local function buildGalleryCard(parent, e)
   g.here:SetPoint("TOPRIGHT", img, "TOPRIGHT", -6, -5)
   g.here:SetText(T("here_now"))
   g.here:Hide()
+  if e.pending then
+    -- abierta pero sin plano todavía: el aviso sobre el fondo, en vez de la planta
+    local note = UI.label(frameF, 12, UI.INK_SOFT)
+    note:SetPoint("CENTER", img, "CENTER", 0, 0)
+    note:SetWidth(GCARD_W - 24)
+    note:SetJustifyH("CENTER")
+    note:SetText(T("pending_map"))
+  end
   if e.locked then
     -- sin confirmar en Forever: la imagen apagada y el candado en la esquina
     img:SetDesaturated(true)
     img:SetVertexColor(0.6, 0.6, 0.6)
     local badge = lockIcon(frameF, "OVERLAY", 30)
     badge:SetPoint("TOPLEFT", img, "TOPLEFT", 6, -6)
-    lockTooltip(g)
   end
   -- el libro de misiones abajo a la izquierda, sobre un velo para que se vea en cualquier imagen
   g.quests = questsButton(g, e, 30)
@@ -663,7 +687,10 @@ local function buildGalleryCard(parent, e)
   g.lvlFade = lfade
   g:SetScript("OnEnter", function() g.hover = true; paintCard(e) end)
   g:SetScript("OnLeave", function() g.hover = false; paintCard(e) end)
-  g:SetScript("OnClick", function() UI.click(); A.Select(e.id) end)
+  g:SetScript("OnClick", function() UI.click(); if not e.pending then A.Select(e.id) end end)
+  -- (los avisos se enganchan después de SetScript, que quitaría el gancho)
+  if e.pending then pendingTooltip(g) end
+  if e.locked then lockTooltip(g) end
   e.gcard = g
 end
 
@@ -1088,11 +1115,12 @@ end
 
 -- el panel abierto en el botín de un jefe (clic en su icono del plano o en su retrato)
 local function showBossLoot(m)
-  if not (drawer and m and m.enc) then return end
+  local key = m and ((m.enc and "b" .. m.enc) or (m.kind == "rare" and m.id and "r" .. m.id))
+  if not (drawer and key) then return end
   UI.click()
   drawerMode = "loot"
   drawer:SetMap(selected)
-  drawer:ShowLoot("b" .. m.enc)
+  drawer:ShowLoot(key)
   updateFooter(); A.Redraw()
 end
 A.ShowBossLoot = showBossLoot
@@ -1662,7 +1690,7 @@ end
 
 function A.Toggle()
   if A.IsShown() then ns.Options.Close() return end
-  ns.Options.Open("atlas")
+  if ns.Options.Open("atlas") == false then return end   -- en combate, sin construir: al acabar
   local id = ns.CurrentInstance()
   if id then A.Select(id) elseif selected then A.Select(selected) else A.Select(nil) end
 end

@@ -169,11 +169,14 @@ local function join()
   local ok, _, name = pcall(JoinTemporaryChannel, CHANNEL)
   if not ok or not name then return noChannel() end
   C.noChannel = false
-  -- el canal es solo para el addon: fuera de las ventanas de chat
-  if ChatFrame_RemoveChannel then
+  -- el canal es solo para el addon: fuera de las ventanas de chat. Con la función del cliente, no
+  -- con ChatFrame_RemoveChannel: esa es de Blizzard en Lua y reescribe la lista de canales de cada
+  -- ventana desde el addon; la lista queda manchada y, en campo de batalla, cada mensaje de chat
+  -- daba «attempted to iterate a table that cannot be accessed while tainted» (miles por partida).
+  -- El juego rehace él mismo esa lista (UPDATE_CHAT_WINDOWS) con lo que dice el cliente.
+  if type(RemoveChatWindowChannel) == "function" then
     for i = 1, NUM_CHAT_WINDOWS or 10 do
-      local f = _G["ChatFrame" .. i]
-      if f then pcall(ChatFrame_RemoveChannel, f, CHANNEL) end
+      pcall(RemoveChatWindowChannel, i, CHANNEL)
     end
   end
 end

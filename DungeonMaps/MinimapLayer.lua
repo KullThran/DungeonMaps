@@ -51,10 +51,13 @@ local function build()
   holder:Hide()
 end
 
+local bare = false   -- ya está todo escondido (motor propio): no se repite en cada fotograma
 local function onUpdate()
   -- con el motor propio (dentro de las mazmorras) el minimapa del juego ya te pone bien:
   -- no se pinta nada encima
   if ns.Locator.UsingMotor and ns.Locator.UsingMotor() then
+    if bare then return end
+    bare = true
     needle.frame:Hide()
     holder.backdrop:Hide()
     canvas.frame:Hide()
@@ -64,6 +67,7 @@ local function onUpdate()
     ns.ZoneLayer.HideAll("mini")
     return
   end
+  bare = false
   local x, y, z, heading, sigma, fixed = ns.Locator.Get()
   local rotating = Call(GetCVar, "rotateMinimap") == "1"
   -- el minimapa siempre está centrado en ti: la flecha va en el centro aunque la posición
@@ -118,6 +122,7 @@ function M.Refresh()
       holder.backdrop.masked = round
     end
     holder:Show()
+    bare = false
     holder:SetScript("OnUpdate", onUpdate)
     active = true
   else

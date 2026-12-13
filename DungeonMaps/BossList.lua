@@ -3,7 +3,9 @@
 -- la izquierda; a la izquierda en el mapa del mundo), en el orden de los encuentros: el
 -- retrato de cada jefe con su número. Derrotados en gris con una marca, sin localizar
 -- atenuados con un interrogante. Nombre y estado en el tooltip; un clic en un jefe con sitio
--- centra el mapa en él. Si no caben en una columna, siguen en otra al lado.
+-- centra el mapa en él. Si no caben en una columna, siguen en otra al lado. Detrás, tras un hueco y
+-- con canto plateado y sin número, los raros (las criaturas raras y los encuentros raros, como Skul),
+-- si están a la vista (Opciones › Bosses y raros).
 
 local _, ns = ...
 local L = {}
@@ -17,6 +19,7 @@ local ICONS = "Interface\\AddOns\\DungeonMaps\\Media\\Icons"
 local DONE = "Interface\\RaidFrame\\ReadyCheck-Ready"
 local BRONZE = { 0.80, 0.60, 0.30 }
 local DIM = { 0.38, 0.35, 0.31 }
+local SILVER = { 0.70, 0.78, 0.92 }
 
 local function name(m)
   return (m.lname and m.lname[ns.LOCALE]) or m.name or "?"
@@ -47,14 +50,16 @@ local function tooltip(self)
   -- el tooltip hacia el centro del mapa
   local list = self:GetParent()
   GameTooltip:SetOwner(self, (list and list.side == "right") and "ANCHOR_LEFT" or "ANCHOR_RIGHT")
-  GameTooltip:SetText(name(m), 1, 0.74, 0.30)
+  local isRare = ns.Bosses.Look(m) == "rare"
+  if isRare then GameTooltip:SetText(name(m), 0.78, 0.86, 1) else GameTooltip:SetText(name(m), 1, 0.74, 0.30) end
   if m.order then GameTooltip:AddLine(T("boss_n", m.order), 0.85, 0.82, 0.75) end
-  if ns.Bosses.IsKilled(m.enc) then GameTooltip:AddLine(T("boss_defeated"), 0.6, 0.6, 0.6) end
+  if isRare then GameTooltip:AddLine(T("rare_not_counted"), 0.78, 0.86, 1) end
+  if m.enc and ns.Bosses.IsKilled(m.enc) then GameTooltip:AddLine(T("boss_defeated"), 0.6, 0.6, 0.6) end
   ns.Bosses.AddTip(m.enc)
   if not (m.at and #m.at > 0) then GameTooltip:AddLine(T("boss_unlocated"), 0.62, 0.58, 0.52) end
-  if list and list.onBoss and m.enc then GameTooltip:AddLine(T("boss_click_loot"), 0.55, 0.85, 0.45, true) end
+  if list and list.onBoss and (m.enc or self.hasLoot) then GameTooltip:AddLine(T("boss_click_loot"), 0.55, 0.85, 0.45, true) end
   GameTooltip:Show()
-  ns.BossModel.Show(self, m.display, "boss")
+  ns.BossModel.Show(self, m.display, isRare and "rare" or "boss")
 end
 
 local function button(list, i)
@@ -101,7 +106,7 @@ local function button(list, i)
   b:SetScript("OnClick", function(self)
     local t = target[self]
     if t and list.onPick then list.onPick(t[1], t[2]) end
-    if list.onBoss and self.mark and self.mark.enc then list.onBoss(self.mark) end
+    if list.onBoss and self.mark and (self.mark.enc or self.hasLoot) then list.onBoss(self.mark) end
   end)
   list.buttons[i] = b
   return b
@@ -122,12 +127,21 @@ function L.Update(list, mapID, onPick, onBoss)
   if not list then return end
   wipe(list.rows)
   if not mapID or (ns.db and ns.db.bosses == false) then list:Hide() return end
-  local bosses = {}
+  local bosses, rares = {}, {}
+  local showRares = not (ns.db and ns.db.rares == false)
   for _, m in ipairs(ns.Bosses.List(mapID)) do
-    if m.kind == "boss" then bosses[#bosses + 1] = m end
+    if ns.Bosses.Look(m) == "boss" then bosses[#bosses + 1] = m
+    elseif showRares then rares[#rares + 1] = m end
   end
-  if #bosses == 0 then list:Hide() return end
+  if #bosses + #rares == 0 then list:Hide() return end
   table.sort(bosses, function(a, b) return (a.order or 999) < (b.order or 999) end)
+  -- los raros detrás, tras una casilla vacía
+  local nBoss = #bosses
+  if #rares > 0 then
+    if nBoss > 0 then bosses[#bosses + 1] = false end
+    for _, m in ipairs(rares) do bosses[#bosses + 1] = m end
+  end
+  local lootOf = ns.QuestLoot and ns.QuestLoot.RareHasLoot
   list.onPick = onPick
   list.onBoss = onBoss
 
@@ -137,36 +151,42 @@ function L.Update(list, mapID, onPick, onBoss)
   local perCol = avail > step and math.floor((avail + GAP) / step) or #bosses
   perCol = math.max(perCol, 1)
 
+  local nb = 0
   for i, m in ipairs(bosses) do
-    local b = button(list, i)
-    local col, row = math.floor((i - 1) / perCol), (i - 1) % perCol
-    b:ClearAllPoints()
-    -- a la derecha, las columnas de más crecen hacia el centro del mapa
-    if list.side == "right" then
-      b:SetPoint("TOPRIGHT", list, "TOPRIGHT", -col * step, -row * step)
-    else
-      b:SetPoint("TOPLEFT", list, "TOPLEFT", col * step, -row * step)
+    if m then
+      nb = nb + 1
+      local b = button(list, nb)
+      local isRare = i > nBoss
+      local col, row = math.floor((i - 1) / perCol), (i - 1) % perCol
+      b:ClearAllPoints()
+      -- a la derecha, las columnas de más crecen hacia el centro del mapa
+      if list.side == "right" then
+        b:SetPoint("TOPRIGHT", list, "TOPRIGHT", -col * step, -row * step)
+      else
+        b:SetPoint("TOPLEFT", list, "TOPLEFT", col * step, -row * step)
+      end
+      local located = m.at and #m.at > 0
+      local dead = m.enc and ns.Bosses.IsKilled(m.enc) or false
+      local has = portrait(b, m.display)
+      b.portrait:SetShown(has and true or false)
+      b.badge:SetShown(not has)
+      b.portrait:SetDesaturated(dead and true or false)
+      b.badge:SetDesaturated(dead and true or false)
+      local edge = (dead or not located) and DIM or (isRare and SILVER) or BRONZE
+      b.edge:SetColorTexture(edge[1], edge[2], edge[3], 1)
+      b.num:SetText(isRare and "" or (m.order or i))
+      b.done:SetShown(dead and true or false)
+      b.unknown:SetShown(not dead and not located)
+      b:SetAlpha(dead and 0.6 or (not located and 0.55) or 1)
+      b.mark = m
+      b.hasLoot = (not m.enc and m.kind == "rare" and lootOf and lootOf(mapID, m.id)) or nil
+      target[b] = located and { m.at[1][1], m.at[1][2] } or nil
+      b:Show()
+      list.rows[nb] = { enc = m.enc, text = isRare and name(m) or ("%d. %s"):format(m.order or i, name(m)),
+        located = located and true or false, button = b, rare = isRare or nil }
     end
-    local located = m.at and #m.at > 0
-    local dead = ns.Bosses.IsKilled(m.enc)
-    local has = portrait(b, m.display)
-    b.portrait:SetShown(has and true or false)
-    b.badge:SetShown(not has)
-    b.portrait:SetDesaturated(dead and true or false)
-    b.badge:SetDesaturated(dead and true or false)
-    local edge = (dead or not located) and DIM or BRONZE
-    b.edge:SetColorTexture(edge[1], edge[2], edge[3], 1)
-    b.num:SetText(m.order or i)
-    b.done:SetShown(dead and true or false)
-    b.unknown:SetShown(not dead and not located)
-    b:SetAlpha(dead and 0.6 or (not located and 0.55) or 1)
-    b.mark = m
-    target[b] = located and { m.at[1][1], m.at[1][2] } or nil
-    b:Show()
-    list.rows[i] = { enc = m.enc, text = ("%d. %s"):format(m.order or i, name(m)),
-      located = located and true or false, button = b }
   end
-  for i = #bosses + 1, #list.buttons do list.buttons[i]:Hide() end
+  for i = nb + 1, #list.buttons do list.buttons[i]:Hide() end
   local cols = math.ceil(#bosses / perCol)
   list:SetSize(cols * step - GAP, math.min(#bosses, perCol) * step - GAP)
   list:Show()

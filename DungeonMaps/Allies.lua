@@ -180,7 +180,22 @@ function A.Init()
     ticker = CreateFrame("Frame")
     ticker:RegisterEvent("CHAT_MSG_ADDON")
     ticker:RegisterEvent("GROUP_ROSTER_UPDATE")
+    ticker:RegisterEvent("PLAYER_ENTERING_WORLD")
+    ticker:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+    -- fuera de las instancias no hay nada que hacer en cada fotograma: el frame se esconde (los
+    -- eventos le siguen llegando) y se vuelve a mirar al cambiar de zona
+    local function placeTicker()
+      local inside = ns.CurrentInstance() ~= nil
+      if not inside and next(allies) then wipe(allies) end
+      ticker:SetShown(inside)
+    end
     ticker:SetScript("OnEvent", function(_, event, ...)
+      if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+        placeTicker()
+        -- (al entrar, la instancia a veces se sabe un momento después)
+        if C_Timer and C_Timer.After then C_Timer.After(1, placeTicker) end
+        return
+      end
       if ns.Asleep() then return end   -- campo de batalla o arena
       if event == "CHAT_MSG_ADDON" then
         onMessage(...)
@@ -189,6 +204,7 @@ function A.Init()
       end
     end)
     ticker:SetScript("OnUpdate", tick)
+    placeTicker()
   end
 end
 

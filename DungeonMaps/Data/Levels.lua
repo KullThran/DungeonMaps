@@ -1,5 +1,5 @@
 -- Dungeon Maps: rango de nivel de cada instancia (generado por tools/find_levels.py; no se toca a mano).
--- Mínimo: el nivel para el que el cliente de Forever ajusta la instancia (ContentTuning de wowf 1.60.1.71139).
+-- Mínimo: el nivel para el que el cliente de Forever ajusta la instancia (ContentTuning de wowf 1.60.1.71346).
 -- Máximo: el nivel de sus misiones, acotado a mínimo + 5 .. mínimo + 10 (el cliente no lo trae).
 -- Levels[mapa] = { mínimo, máximo }; sin entrada, no se sabe (campos de batalla e instancias sin dato).
 
@@ -34,6 +34,7 @@ ns.Levels = {
   [2959] = {28, 38},  -- City of Dalaran
   [2970] = {35, 40},  -- The Drowned City
   [2974] = {55, 60},  -- Blackmaw Hold
+  [2981] = {60, 60},  -- Hyjal Summit
   [2994] = {48, 53},  -- Alcaz Prison
   [2998] = {26, 31},  -- Excavation Site: Wetlands
   [2999] = {15, 22},  -- Ruins of Lordaeron

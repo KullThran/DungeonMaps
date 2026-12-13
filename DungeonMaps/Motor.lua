@@ -308,6 +308,7 @@ end
 -- Hipótesis
 ---------------------------------------------------------------------------
 local PX, PY, PZ, PH, PW, PA = {}, {}, {}, {}, {}, {}
+local POFF = {}             -- yd seguidas de cada hipótesis fuera del suelo (viaja con ella al remuestrear)
 -- Enemigos sin nombre muertos: cada hipótesis lleva su propia lista (sitio -> true), la de los
 -- que habrían muerto si ella fuera la buena. Las listas se comparten entre hipótesis y no se
 -- tocan: una muerte nueva hace otra lista.
@@ -359,7 +360,7 @@ local function spreadAll(name)
     local x, y, z, a = randomCell(name)
     if not x then x, y, z, a = randomCell(nil) end
     if not x then return false end
-    PX[i], PY[i], PZ[i], PA[i], PH[i], PW[i] = x, y, z, a, random() * 2 * pi, 1
+    PX[i], PY[i], PZ[i], PA[i], PH[i], PW[i], POFF[i] = x, y, z, a, random() * 2 * pi, 1, 0
   end
   return true
 end
@@ -386,7 +387,7 @@ local function seedAround(c, sigma)
   if n == 0 then return spreadAll(nil) end
   for i = n + 1, N do   -- relleno con copias si el suelo cercano es poco
     local j = random(1, n)
-    PX[i], PY[i], PZ[i], PA[i], PH[i], PW[i] = PX[j], PY[j], PZ[j], PA[j], random() * 2 * pi, 1
+    PX[i], PY[i], PZ[i], PA[i], PH[i], PW[i], POFF[i] = PX[j], PY[j], PZ[j], PA[j], random() * 2 * pi, 1, 0
     PK[i] = PK[j]
   end
   return true
@@ -411,17 +412,17 @@ local function resample(tot)
   local step = tot / N
   local u = random() * step
   local c, i = PW[1], 1
-  local nx, ny, nz, nh, na, nk = {}, {}, {}, {}, {}, {}
+  local nx, ny, nz, nh, na, nk, no = {}, {}, {}, {}, {}, {}, {}
   for k = 1, N do
     while u > c and i < N do
       i = i + 1
       c = c + PW[i]
     end
-    nx[k], ny[k], nz[k], na[k], nk[k] = PX[i], PY[i], PZ[i], PA[i], PK[i]
+    nx[k], ny[k], nz[k], na[k], nk[k], no[k] = PX[i], PY[i], PZ[i], PA[i], PK[i], POFF[i] or 0
     nh[k] = PH[i] + gauss() * 0.05
     u = u + step
   end
-  PX, PY, PZ, PH, PA, PK = nx, ny, nz, nh, na, nk
+  PX, PY, PZ, PH, PA, PK, POFF = nx, ny, nz, nh, na, nk, no
   for k = 1, N do PW[k] = 1 end
 end
 
@@ -495,6 +496,10 @@ local function estimate()
       local w = PW[i]
       sx, sy, sz, sw, s2 = sx + PX[i] * w, sy + PY[i] * w, sz + PZ[i] * w, sw + w, s2 + (dx * dx + dy * dy) * w
     end
+  end
+  if sw <= 0 then
+    -- todas las del grupo sin peso (cabe si las candidatas pesan 0): la mejor sola, sin NaN
+    sx, sy, sz, sw, s2 = PX[best], PY[best], PZ[best], 1, 0
   end
   estX, estY, estZ = sx / sw, sy / sw, sz / sw
   core = sqrt(s2 / sw)
@@ -907,7 +912,6 @@ end
 -- ciegas con la velocidad: entonces el dibujo del camino contra las paredes basta para situarte.
 local ODO_SCALE, ODO_ROT, ODO_JIT = 0.03, 0.03, 0.15
 local ODO_GAP, ODO_OFF = 4, 0.8  -- yd fuera del suelo que se perdonan, y lo que pesa cada paso así
-local POFF = {}             -- yd seguidas de cada hipótesis fuera del suelo
 local odometer             -- function() -> dx, dy (o nil si no sabe)
 local odoSumX, odoSumY, odoSeen = 0, 0, false
 local odoAt = -1e9           -- cuándo dio el odómetro su última lectura
@@ -1077,7 +1081,9 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       if not trail[trailKey(floor(PX[i] / 2), floor(PY[i] / 2))] then PW[i] = PW[i] * TRAIL_W end
     end
   end
-  if obs and mobs then
+  -- (las mazmorras propias de Forever no traen enemigos en los datos: lo que ves no dice dónde
+  -- estás, y contarlo haría que ningún sitio cuadrase y el motor se diera por perdido)
+  if obs and mobs and mobs.n > 0 then
     local seen, groups, gi = {}, {}, {}
     -- si alguno llega sin nombre se cuentan todos sin nombre (no se mezclan las dos cuentas)
     local anon
@@ -1207,7 +1213,7 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
           if h and not (sub and knownName[sub] and areaName[a] and areaName[a] ~= sub)
             and random() < likelihood(nx, ny, h, groups, seen, plates, anon, PK[random(1, N)]) then
             local k = random(1, N)
-            PX[k], PY[k], PZ[k], PA[k], PH[k], PW[k] = nx, ny, h, a, random() * 2 * pi, wmean
+            PX[k], PY[k], PZ[k], PA[k], PH[k], PW[k], POFF[k] = nx, ny, h, a, random() * 2 * pi, wmean, 0
             PK[k] = PK[random(1, N)]
             break
           end
@@ -1246,7 +1252,6 @@ local function npcOf(guid)
   if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
   return nil
 end
-M.NpcOf = npcOf
 
 local function cvarOn(name)
   local v
@@ -1270,7 +1275,6 @@ local function platesLive()
   if cvarOn("nameplateShowAll") then return true end
   return Call(UnitAffectingCombat, "player") and true or false
 end
-M.PlatesLive = platesLive
 
 -- Un enemigo de ese tipo ha muerto (y lo tenías cerca). No se sabe cuál de sus sitios era:
 -- cada hipótesis vota por el más cercano a ella, con su peso, y a cada sitio se le quita esa
@@ -1376,18 +1380,22 @@ local function markDeadAnon(lvl, el, ma)
     end
   end
 end
-M.MarkDeadAnon = markDeadAnon
 
 -- Registro (DungeonMapsDB.motorLog): lo que ve el motor cada medio segundo, para repetir el
 -- recorrido fuera del juego (tests/sim_motor.lua) y ver qué entrada falla. Una línea por lectura:
 --   t;anda;velocidad;subzona;fuera;x,y,grupo,dispersión;npc:c4c3,...   (c = 1 / 0 / - sin dato)
 -- y sueltas: S;t;mapa;llegada  D;t;npc (muerte)  E;t;encuentro (empieza un jefe)
 local LOG_MAX = 8000
+local LOG_DROP = 1000      -- lleno, se quitan de golpe las más viejas (una a una movía 8000 cada vez)
 local log
 local function logLine(line)
   if not log then return end
   local l = log.lines
-  if #l >= LOG_MAX then table.remove(l, 1) end
+  local n = #l
+  if n >= LOG_MAX then
+    for i = 1, n - LOG_DROP do l[i] = l[i + LOG_DROP] end
+    for i = n - LOG_DROP + 1, n do l[i] = nil end
+  end
   l[#l + 1] = line
 end
 local function bit(v) return v == nil and "-" or (v and "1" or "0") end
@@ -1595,6 +1603,12 @@ end
 
 local function tick(dt)
   if outdoors() then
+    -- fuera el motor se para, pero al odómetro se le sigue preguntando: la brújula corre sus
+    -- lecturas con lo andado y, sin esto, al volver dentro faltaría el camino de fuera
+    if odometer then
+      local speed, known = readSpeed()
+      pcall(odometer, known and speed or nil, dt)
+    end
     if not wasOut then wasOut = true end
     prevNear = {}
     estX = nil
@@ -1618,7 +1632,8 @@ local function tick(dt)
     obsAcc = 0
     obs, plates, lastRaw = gather()
     lastSeenN = #obs
-    hintPlates = not cvarOn("nameplateShowEnemies")
+    -- solo si las barras sirven: en las mazmorras de Forever no hay enemigos en los datos
+    hintPlates = mobs and mobs.n > 0 and not cvarOn("nameplateShowEnemies") or false
   end
   odoX, odoY = nil, nil
   if odometer then
@@ -1739,7 +1754,7 @@ function M.AnchorBoss(enc)
       end
       if h then
         local k = random(1, N)
-        PX[k], PY[k], PZ[k], PA[k], PH[k], PW[k] = px, py, h, a, random() * 2 * pi, mean
+        PX[k], PY[k], PZ[k], PA[k], PH[k], PW[k], POFF[k] = px, py, h, a, random() * 2 * pi, mean, 0
         PK[k] = PK[random(1, N)]
         break
       end

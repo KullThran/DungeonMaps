@@ -80,6 +80,8 @@ local function fromDungeons()
     end
     if any then ns.LootData[mid] = lo end
   end
+  -- de la tabla original ya solo se lee el nombre: el resto era una segunda copia (más de 1 MB)
+  for mid, d in pairs(ns.Dungeons) do ns.Dungeons[mid] = { name = d.name } end
 end
 -- lista de misiones de un mapa: { id, nivel, mínimo, bando, "d"/"p", {previas}, título, {títulos},
 --   start = {...}, finish = {...}, obj = {{x,y,z}...}, rew = {...}, learned = true? }
@@ -307,9 +309,23 @@ function QL.DarkmoonMark(size)
   return ("|T%d:%d:%d:0:0:64:64:5:59:5:59|t "):format(QL.DMF_ICON, size, size)
 end
 
+-- El atlas pide el recuento de todas sus tarjetas cada vez que se abre, y contarlas todas (bando, clase,
+-- fiestas y profesiones de cada misión) en combate pasa del tiempo que el juego deja a un script
+-- («script ran too long»). Se guarda hasta que cambia algo (QL.Refresh: misiones, nivel, profesiones,
+-- opciones), cambian bando o clase, o pasa un minuto (las fiestas empiezan y acaban).
+local countCache, countAt, countWho = {}, 0, nil
 function QL.Count(mid)
-  local n = 0
+  local now = GetTime and GetTime() or 0
+  local _, _, file = myClass()
+  local who = faction() .. ":" .. tostring(file) .. ":" .. tostring(ns.db and ns.db.extraClass)
+  if now - countAt > 60 or now < countAt or who ~= countWho then
+    wipe(countCache); countAt, countWho = now, who
+  end
+  local n = countCache[mid]
+  if n then return n end
+  n = 0
   for _, q in ipairs(QL.Quests(mid)) do if q[5] == "d" and forMe(q) and QL.Available(q) then n = n + 1 end end
+  countCache[mid] = n
   return n
 end
 
@@ -1174,15 +1190,26 @@ local function itemKind(id)
   return slot or sub or ""
 end
 
+-- ¿suelta algo esa criatura rara? (su botín está entre lo de los enemigos)
+function QL.RareHasLoot(mid, id)
+  local lo = mid and id and QL.Loot(mid)
+  for _, it in ipairs(lo and lo.trash or {}) do if it[3] == id then return true end end
+  return false
+end
+
 -- Diario de botín: a la izquierda los jefes en orden (y los enemigos de la instancia), a la
 -- derecha el elegido con sus objetos en tarjetas
 local function lootEntries(mid)
   local out = {}
   local lo = QL.Loot(mid)
   if not lo then return out end
-  local bosses = {}
+  local bosses, rares, rareOf = {}, {}, {}
   for _, m in ipairs(ns.Bosses.List(mid)) do
-    if m.kind == "boss" and m.enc and lo.bosses and lo.bosses[m.enc] then bosses[#bosses + 1] = m end
+    if m.kind == "boss" and m.enc and lo.bosses and lo.bosses[m.enc] then
+      if m.rare then rares[#rares + 1] = m else bosses[#bosses + 1] = m end
+    elseif m.kind == "rare" and m.id then
+      rareOf[m.id] = m
+    end
   end
   table.sort(bosses, function(a, b) return (a.order or 999) < (b.order or 999) end)
   for _, m in ipairs(bosses) do
@@ -1191,14 +1218,38 @@ local function lootEntries(mid)
     out[#out + 1] = { key = "b" .. m.enc, name = bossName(m), order = m.order, display = m.display,
       dead = ns.Bosses.IsKilled and ns.Bosses.IsKilled(m.enc), items = items }
   end
+  -- los raros, aparte y detrás de los bosses: los encuentros raros (Skul...) y las criaturas raras
+  -- con botín propio, que se saca de lo de los enemigos
+  local first = #out + 1
+  for _, m in ipairs(rares) do
+    local items = {}
+    for _, it in ipairs(lo.bosses[m.enc]) do items[#items + 1] = { it[1], it[2], it[3] } end
+    out[#out + 1] = { key = "b" .. m.enc, name = bossName(m), display = m.display, rare = true,
+      dead = ns.Bosses.IsKilled and ns.Bosses.IsKilled(m.enc), items = items }
+  end
+  local byRare, order = {}, {}
+  for _, it in ipairs(lo.trash or {}) do
+    local m = rareOf[it[3]]
+    if m then
+      if not byRare[m] then byRare[m] = {}; order[#order + 1] = m end
+      local t = byRare[m]
+      t[#t + 1] = { it[1], it[2], it[4] }
+    end
+  end
+  for _, m in ipairs(order) do
+    out[#out + 1] = { key = "r" .. m.id, name = bossName(m), display = m.display, rare = true, items = byRare[m] }
+  end
+  if out[first] then out[first].rareHead = true end
   if lo.trash and #lo.trash > 0 then
     local items = {}
     for _, it in ipairs(lo.trash) do
-      local c = lo.names and lo.names[it[3]]
-      local who = c and ((c[2] and c[2][ns.LOCALE]) or localName("npc", it[3], c[1]))
-      items[#items + 1] = { it[1], it[2], it[4], who and { T("ql_dropped_by", who) } or nil }
+      if not rareOf[it[3]] then
+        local c = lo.names and lo.names[it[3]]
+        local who = c and ((c[2] and c[2][ns.LOCALE]) or localName("npc", it[3], c[1]))
+        items[#items + 1] = { it[1], it[2], it[4], who and { T("ql_dropped_by", who) } or nil }
+      end
     end
-    out[#out + 1] = { key = "trash", name = T("ql_trash"), trash = true, items = items }
+    if #items > 0 then out[#out + 1] = { key = "trash", name = T("ql_trash"), trash = true, items = items } end
   end
   return out
 end
@@ -1241,7 +1292,8 @@ local function medallion(parent, size)
   m.skull:SetTexCoord(unpack(SKULL[2]))
   m.ring = m:CreateTexture(nil, "OVERLAY")
   m.ring:SetPoint("CENTER")
-  if useAtlas(m.ring, RING) then
+  m.ringAtlas = useAtlas(m.ring, RING)
+  if m.ringAtlas then
     m.ring:SetSize(size * 1.62, size * 1.62)
   else
     m.ring:SetSize(size + 4, size + 4)
@@ -1257,6 +1309,10 @@ local function medallion(parent, size)
     self.skull:SetShown(not has and not e.trash)
     local dead = e.dead and true or false
     self.pic:SetDesaturated(dead); self.skull:SetDesaturated(dead)
+    -- los raros con el aro plateado
+    if e.rare then self.ring:SetVertexColor(0.78, 0.86, 1, 1)
+    elseif not self.ringAtlas then self.ring:SetVertexColor(0.80, 0.60, 0.30, 1)
+    else self.ring:SetVertexColor(1, 1, 1, 1) end
   end
   return m
 end
@@ -1267,6 +1323,7 @@ local function bossTip(self)
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
   GameTooltip:SetText(e.name, AMBER[1], AMBER[2], AMBER[3])
   if e.order then GameTooltip:AddLine(T("boss_n", e.order), 0.85, 0.82, 0.75) end
+  if e.rare then GameTooltip:AddLine(T("rare"), 0.78, 0.86, 1) end
   GameTooltip:AddLine(T("ql_items_n", #e.items), 0.85, 0.82, 0.75)
   if e.dead then GameTooltip:AddLine(T("boss_defeated"), 0.6, 0.6, 0.6) end
   GameTooltip:Show()
@@ -1380,7 +1437,20 @@ local function paintLoot(d)
 
   local bw = math.max(80, (J.bosses.frame:GetWidth() or 180) - 2)
   local y = 0
+  if type(J.rareHead) ~= "table" then
+    J.rareHead = ns.UI.label(J.bosses.child, 12, { 0.78, 0.86, 1 })
+    J.rareHead:SetJustifyH("LEFT")
+  end
+  J.rareHead:Hide()
   for i, e in ipairs(entries) do
+    if e.rareHead then
+      -- los raros, con su título, aparte de los bosses
+      J.rareHead:ClearAllPoints()
+      J.rareHead:SetPoint("TOPLEFT", J.bosses.child, "TOPLEFT", 12, -(y + 8))
+      J.rareHead:SetText(T("rares_head"))
+      J.rareHead:Show()
+      y = y + 28
+    end
     local b = bossButton(d, i)
     b.entry = e
     b:ClearAllPoints()
@@ -1403,7 +1473,8 @@ local function paintLoot(d)
   J.head.medal:SetEntry(sel)
   J.head.name:SetText(sel.name)
   local sub = T("ql_items_n", #sel.items)
-  if sel.order then sub = T("boss_n", sel.order) .. "  ·  " .. sub end
+  if sel.order then sub = T("boss_n", sel.order) .. "  ·  " .. sub
+  elseif sel.rare then sub = T("rare") .. "  ·  " .. sub end
   J.head.sub:SetText(sub)
 
   local cw = math.max(120, (J.items.frame:GetWidth() or 300) - 2)
@@ -3319,7 +3390,7 @@ function QL.AttachDrawer(parent, scroll, level, side)
       self.dirty = true
     end
   end
-  -- el botín, con esa entrada elegida ("b<encuentro>" o "trash") si la hay
+  -- el botín, con esa entrada elegida ("b<encuentro>", "r<criatura rara>" o "trash") si la hay
   function d:ShowLoot(key)
     if self.mid and key then
       for _, e in ipairs(lootEntries(self.mid)) do
@@ -3341,6 +3412,7 @@ end
 
 function QL.Refresh()
   wipe(merged); wipe(implied); nextOf = nil
+  wipe(countCache)
   if ns.QuestMarkers then ns.QuestMarkers.Refresh() end
   if ns.QuestTracker then ns.QuestTracker.Refresh() end
   if ns.QuestFloat then ns.QuestFloat.Refresh() end
@@ -3401,5 +3473,5 @@ end)
 -- para pruebas
 QL._pools = pools
 QL._refreshLog = refreshLog
-QL._forgetDone = function() wipe(doneSet); wipe(implied) end
+QL._forgetDone = function() wipe(doneSet); wipe(implied); wipe(countCache) end
 QL._paint = paint
