@@ -1,5 +1,15 @@
 # Dungeon Maps Changelog
 
+## 1.8.0 (2026-12-14)
+- Fixed "searching for position" ending in "no data" inside the new WoW Forever dungeons. Dungeon Maps' own position engine now has the floor of every WoW Forever dungeon, Hyjal Summit and the outdoor scenarios. If the game gives no distances for 10 seconds, the engine simply takes over. In an instance it has no data for yet, it says so plainly instead of "no data". It no longer asks you to turn on enemy nameplates where they would not help.
+- New raid map: Hyjal Summit, with its floor, bosses and loot. The Barrow Deeps shows up in the atlas as "map pending" until its map can be made.
+- Raid bosses for Hyjal Summit and The Barrow Deeps, in every language. Bosses whose encounter the game does not name yet are matched by name the first time you fight them.
+- Raid loot from what the bosses have really dropped to players, with drop chances: Hyjal Summit, The Barrow Deeps and Onyxia (now with WoW Forever's tier helm tokens and new items instead of the old list).
+- Rare creatures and rare encounters are drawn and listed apart from the bosses, with a silver ring, and the addon tells you when one is up.
+- Boss tracker: the clock starts with the first pull and every boss shows the time it went down. Your run carries on if you run back as a ghost, and bosses killed while you were out are counted when you come back.
+- The Dungeon Maps window is built out of combat. If you open it in combat before that, it opens as soon as the fight ends, with no "script ran too long" error.
+- Fixed thousands of "attempted to iterate a table that cannot be accessed while tainted" errors in battlegrounds, caused by how the addon hid its chat channel.
+
 ## 1.7.0 (2026-12-08)
 - Your position inside dungeons and raids again. Since a recent WoW Forever build the game no longer gives addons the distance to flight points inside instances, so the old position finder got nothing there. Dungeon Maps now works your position out by itself, from what any player can see: whether and where you walk, the room name, the enemies' nameplates, the bosses you fight, and where the game's navigation marker shows flight points on your screen as you turn the camera. It is still being tuned: the arrow is shown fainter while it is not sure, and the addon never claims a boss or quest spot from it.
 - The compass that reads the navigation marker now understands the marker when it is pressed against any edge of the screen (top, bottom or the sides), so it also works with the camera looking down at your character from far away, and it keeps up with the camera while you turn.
