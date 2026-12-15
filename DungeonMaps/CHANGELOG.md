@@ -1,5 +1,16 @@
 # Dungeon Maps Changelog
 
+## 1.8.2 (2026-12-15)
+- Added The Barrow Deeps to the atlas and floor engine. Updated Hyjal Summit and raid entrances for WoW Forever 1.60.1.71427.
+- Added approximate locations for 21 encounters and English and Spanish hints for 22. The Wild King has no location yet: the game learns it on the first pull. Preserved learned Hyjal positions and kills when migrating six temporary IDs.
+- The tracker keeps the full roster when a scenario reports only one phase. The Barrow Deeps counts eight required encounters and tracks Umbrinoth separately.
+- Added 15 quest IDs, including Pix Xizzix assignments, Hyjal exploration and Onyxia follow-ups. The quest log now recognizes six alternate IDs and supplements incomplete entries with learned locations.
+- Added 23 boss loot entries and 41 other drops across raids and dungeons. Existing rates are preserved. Unknown rates remain blank.
+- The locator prefers valid game coordinates, recovers when distances return, and discards stale readings. Camera tracking can now work without a floor mesh.
+- Nearby terrain can correct camera obstruction. The filter keeps separate floors apart and accounts for travel without a known direction.
+- Group markers work over the native minimap. Use /dmaps group for status and distance, or /dmaps status for a count of recent positions. Estimated distances include height.
+- Removed stale and duplicate markers on roster changes. Existing position sharing settings and version 2 messages are preserved.
+
 ## 1.8.0 (2026-12-14)
 - Fixed "searching for position" ending in "no data" inside the new WoW Forever dungeons. Dungeon Maps' own position engine now has the floor of every WoW Forever dungeon, Hyjal Summit and the outdoor scenarios. If the game gives no distances for 10 seconds, the engine simply takes over. In an instance it has no data for yet, it says so plainly instead of "no data". It no longer asks you to turn on enemy nameplates where they would not help.
 - New raid map: Hyjal Summit, with its floor, bosses and loot. The Barrow Deeps shows up in the atlas as "map pending" until its map can be made.
