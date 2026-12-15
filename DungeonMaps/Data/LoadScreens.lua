@@ -42,12 +42,14 @@ ns.LoadScreens = {
   [2959] = { 7963775, 16 / 9, { 0.000, 0.164, 1.000, 0.836 } },   -- City of Dalaran
   [2970] = { 7963741, 16 / 9, { 0.000, 0.164, 1.000, 0.836 } },   -- The Drowned City
   [2974] = { 7963784, 16 / 9, { 0.000, 0.164, 1.000, 0.836 } },   -- Blackmaw Hold
+  [2981] = { 7963778, 16 / 9, { 0.000, 0.164, 1.000, 0.836 } },   -- Hyjal Summit
   [2994] = { 7963734, 16 / 9, { 0.000, 0.165, 1.000, 0.835 } },   -- Alcaz Prison
   [2997] = { 8423398, 16 / 9, { 0.000, 0.165, 1.000, 0.835 } },   -- Darkspear Islands
   [2998] = { 7963777, 16 / 9, { 0.000, 0.164, 1.000, 0.836 } },   -- Excavation Site: Wetlands
   [2999] = { 7963782, 16 / 9, { 0.000, 0.164, 1.000, 0.836 } },   -- Ruins of Lordaeron
   [3001] = { 7963783, 16 / 9, { 0.000, 0.164, 1.000, 0.836 } },   -- The Shaper's Terrace
   [3039] = { 7963780, 16 / 9, { 0.000, 0.164, 1.000, 0.836 } },   -- Krol'dok Stronghold
+  [3052] = { 7963774, 16 / 9, { 0.000, 0.164, 1.000, 0.836 } },   -- The Barrow Deeps
   [3065] = { 7963781, 16 / 9, { 0.000, 0.164, 1.000, 0.836 } },   -- The Hall of Thanes
 }
 
@@ -87,10 +89,10 @@ ns.ForeverConfirmed = {
   [2999] = true,   -- Ruins of Lordaeron
   [3001] = true,   -- The Shaper's Terrace
   [3039] = true,   -- Krol'dok Stronghold
+  [3052] = true,   -- The Barrow Deeps
   [3065] = true,   -- The Hall of Thanes
 }
 
 -- abiertas en Forever pero sin plano todavía (sus archivos van cifrados en el cliente)
 ns.PendingMaps = {
-  [3052] = { name = "The Barrow Deeps", kind = 2, lname = {deDE = "Die Tiefengrabhügel", esES = "Cavernas del Túmulo", esMX = "Las Cavernas del Túmulo", frFR = "Les profondeurs des Saisons", koKR = "지하굴", ptBR = "Profundezas Tumulares", ruRU = "Обитель", zhCN = "深穴", zhTW = "地深獸穴"} },
 }

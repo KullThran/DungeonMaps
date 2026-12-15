@@ -11,4 +11,6 @@
 
 local _, ns = ...
 ns.Phases = {
+  -- Fichas de la rotación sin oferta comprobada. El registro del personaje manda.
+  pix = { state = "unknown", name = "Pix Xizzix", quests = { 96087 } },
 }

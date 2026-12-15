@@ -2,7 +2,7 @@
 local ADDON, ns = ...
 
 ns.NAME = "Dungeon Maps"
-ns.VERSION = "1.7.0"
+ns.VERSION = "1.8.2"
 
 -- Los datos (Data/*.lua) se cargan antes; si faltan, el addon sigue funcionando sin mapas
 ns.Maps = ns.Maps or {}
@@ -96,6 +96,23 @@ end
 -- Mundo (X norte, Y oeste) <-> pantalla del mapa (x este, y sur), en yardas
 function ns.WorldToScreen(X, Y) return -Y, -X end
 function ns.ScreenToWorld(x, y) return -y, -x end
+
+-- Un solo criterio para los puntos del jugador, del grupo y del filtro.
+-- Los planos pueden terminar unos metros antes del portal o de una rampa.
+function ns.ValidPoint(map, x, y, z)
+  local b = map and map.bounds
+  return b and type(x) == "number" and type(y) == "number" and type(z) == "number"
+    and math.abs(z) < 5000 and x >= b[1] - 25 and x <= b[3] + 25
+    and y >= b[2] - 25 and y <= b[4] + 25
+end
+
+function ns.UnitPoint(unit, id, map)
+  local X, Y, Z, inst = ns.Call(UnitPosition, unit)
+  if inst ~= id or type(X) ~= "number" or type(Y) ~= "number" then return end
+  if X == 0 and Y == 0 and Z == 0 then return end
+  local x, y = ns.WorldToScreen(X, Y)
+  if ns.ValidPoint(map, x, y, Z) then return x, y, Z end
+end
 
 -- ¿Cae el punto sobre la geometría del mapa? Sobre una pieza (en planta y altura) o sobre una
 -- tesela de terreno: la misma regla que inside() de tools/find_bosses.py

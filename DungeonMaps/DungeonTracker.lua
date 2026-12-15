@@ -174,7 +174,20 @@ function DT.Bosses(mid)
   local function nameOf(m) return (m.lname and m.lname[ns.LOCALE]) or m.name or "?" end
   local sc = scenarioBosses()
   local out = {}
-  if sc then
+  if mid == 2981 or mid == 3052 then
+    -- Algunos escenarios solo enumeran los objetivos de la fase actual. El
+    -- encuentro opcional de Barrow no figura en el logro 62035.
+    local done = {}
+    for _, b in ipairs(sc or {}) do if b.done then done[norm(b.name)] = true end end
+    local lc = (GetLocale and GetLocale()) or "enUS"
+    for _, m in ipairs(ours) do
+      local alias = ns.Bosses.CriteriaName(m.enc, lc)
+      local killed = killedIn(mid, m.enc) or done[norm(nameOf(m))] or done[norm(m.name)]
+        or (m.lname and done[norm(m.lname[lc])]) or (alias and done[norm(alias)])
+        or done[norm(ns.Bosses.CriteriaName(m.enc, "enUS"))]
+      out[#out + 1] = { name = nameOf(m), done = killed or false, mark = m, optional = m.enc == 3488 }
+    end
+  elseif sc then
     -- los del juego, con su jefe de los datos si el nombre casa (para el botín y el retrato)
     local byName = {}
     for _, m in ipairs(ours) do
@@ -802,9 +815,12 @@ function DT.Update(force)
   end
   DT.shownMid = showMid
   local list = (enabled() and showMid) and DT.Bosses(showMid) or {}
-  local nDone, nextOne = 0, nil
+  local nDone, required, nextOne = 0, 0, nil
   for i, b in ipairs(list) do
-    if b.done then nDone = nDone + 1 elseif not nextOne then nextOne = i end
+    if not b.optional then
+      required = required + 1
+      if b.done then nDone = nDone + 1 elseif not nextOne then nextOne = i end
+    end
   end
   local r
   if DT.inside then
@@ -813,7 +829,7 @@ function DT.Update(force)
     r.name = type(name) == "string" and name or r.name
     r.diffName = type(diffName) == "string" and diffName or r.diffName
     r.diffSpecial = special(tonumber(diffID))
-    r.allDone = #list > 0 and nDone == #list
+    r.allDone = required > 0 and nDone == required
     if r.allDone then r.doneAt = r.doneAt or now() else r.doneAt = nil end
     if ns.Bosses.TouchKills then ns.Bosses.TouchKills() end
   elseif DT.ghostRun then
@@ -823,8 +839,8 @@ function DT.Update(force)
   if #list + #rares == 0 or (r and db().bossTrackerClosed == r.start) then frame:Hide() return end
   local h = frame.head
   h.title:SetText(T("bt_title"))
-  h.count:SetText(#list > 0 and (nDone .. "/" .. #list) or "")
-  local all = #list > 0 and nDone == #list
+  h.count:SetText(required > 0 and (nDone .. "/" .. required) or "")
+  local all = required > 0 and nDone == required
   h.count:SetTextColor(all and INK_DONE[1] or INK[1], all and INK_DONE[2] or INK[2], all and INK_DONE[3] or INK[3])
   frame:Show()
   if not isOpen() then
@@ -853,7 +869,7 @@ function DT.Update(force)
   local y = HEAD_H + 2 + INFO_H + 2
   for i, b in ipairs(list) do
     local c = (b.done and INK_DONE) or (i == nextOne and AMBER) or INK
-    paintRow(row(i), b, y, i .. ".", c, r)
+    paintRow(row(i), b, y, b.optional and "+" or (i .. "."), c, r)
     y = y + ROW_H
   end
   -- los raros, aparte y sin contar en el total

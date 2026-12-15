@@ -1263,4 +1263,93 @@ ns.BossTips = {
     esES = "Primero mata las oleadas de no muertos. Después interrumpe su descarga de escarcha, sal de las fisuras de sombra y separaos por su explosión de escarcha.",
     deDE = "Tötet zuerst die Wellen von Untoten. Dann unterbrecht seinen Frostblitz, verlasst die Schattenspalten und bleibt wegen seines Frostschlags verteilt.", frFR = "Tuez d'abord les vagues de morts-vivants. Ensuite, interrompez son éclair de givre, sortez des fissures d'ombre et restez dispersés face à sa déflagration de givre.", itIT = "Prima uccidi le ondate di non morti. Poi interrompi il suo dardo di gelo, esci dalle fessure d'ombra e restate sparsi per la sua esplosione di gelo.", ptBR = "Primeiro mate as ondas de mortos-vivos. Depois interrompa a seta de gelo, saia das fissuras sombrias e fiquem espalhados para a explosão de gelo.", ruRU = "Сначала перебейте волны нежити. Затем прерывайте его ледяную стрелу, выходите из теневых разломов и держитесь порознь от ледяного взрыва.", koKR = "먼저 언데드 무리를 처치하세요. 이후 얼음 화살을 차단하고 암흑 균열에서 벗어나며, 냉기 폭발에 대비해 흩어지세요.", zhCN = "先击杀一波波亡灵。之后打断他的寒冰箭，离开暗影裂隙，并分散站位应对冰霜冲击。", zhTW = "先擊殺一波波亡靈。之後打斷他的寒冰箭，離開暗影裂隙，並分散站位應對冰霜衝擊。",
   },
+  -- WoW Forever 71427. Mecánicas de las bandas y criterios de los logros 62034 y 62035.
+  [3337] = {
+    enUS = "Watch the treants and roots. Allow for damage from Thorns when planning heals.",
+    esES = "Reserva sanación para el daño de Espinas. Vigila a los antárboles y las raíces.",
+  },
+  [3338] = {
+    enUS = "Move the boss away from enemies that regain health in the fog.",
+    esES = "Separa al jefe de los enemigos que recuperan salud en la niebla.",
+  },
+  [3339] = {
+    enUS = "Watch for reinforcements and give the target of Boulder Toss room.",
+    esES = "Vigila los refuerzos y deja espacio al jugador al que lanzan la roca.",
+  },
+  [3340] = {
+    enUS = "The pair share health. Switch targets when Elune shields Sylvestris.",
+    esES = "Sylvestris y su compañero comparten vida. Cambia de objetivo cuando la proteja Elune.",
+  },
+  [3341] = {
+    enUS = "Move out of falling stars and away from the center of Anara’s singularity.",
+    esES = "Con Anara, sal de los impactos de las estrellas y aléjate del centro de la singularidad.",
+  },
+  [3342] = {
+    enUS = "Use fire damage when Elder Minderel is trapped in ice.",
+    esES = "Cuando el hielo atrape al anciano Minderel, aprovecha su vulnerabilidad al fuego.",
+  },
+  [3343] = {
+    enUS = "Leave room to avoid freezing traps. Spread out for Multi-Shot.",
+    esES = "Deja espacio para esquivar las trampas de hielo. Evita agruparte durante el multidisparo.",
+  },
+  [3344] = {
+    enUS = "Move away from the raid if marked for detonation. Avoid the frontal breath.",
+    esES = "Si te marcan para detonar, sepárate de la banda. Evita el aliento frontal.",
+  },
+  [3345] = {
+    enUS = "Get out of boiling water and call out possession.",
+    esES = "Sal del agua hirviendo y avisa si te afecta la posesión.",
+  },
+  [3346] = {
+    enUS = "Fight away from other packs so fear cannot send you into them.",
+    esES = "Evita pelear junto a otros grupos. El miedo puede hacer que te acerques a ellos.",
+  },
+  [3347] = {
+    enUS = "Watch for council heals and move out of Hurricane.",
+    esES = "Vigila las curas del consejo y sal del área del huracán.",
+  },
+  [3348] = {
+    enUS = "Use the stun when Nythus wakes up. Watch for brambles.",
+    esES = "Aprovecha el aturdimiento al despertar Nythus. Vigila las zarzas.",
+  },
+  [3349] = {
+    enUS = "Dreambound Pinnacle is separate from the main map. Keep away from approaching spirits before they explode.",
+    esES = "La Cumbre Vinculasueño está separada del resto del mapa. Los espíritus explotan al acercarse.",
+  },
+  [3491] = {
+    enUS = "Move out of Blizzard and leave a path clear to dodge snowballs.",
+    esES = "Sal de la ventisca y deja libre una vía para esquivar las bolas de nieve.",
+  },
+  [3483] = {
+    enUS = "Track stacks of Power Overwhelming and save defensives for the flood.",
+    esES = "Vigila las acumulaciones de Poder sobrecogedor y reserva defensivos para la inundación.",
+  },
+  [3484] = {
+    enUS = "Avoid the cleave and prepare for damage when Amethrax releases energy.",
+    esES = "Evita el ataque frontal y prepárate para el daño cuando Amethrax libere energía.",
+  },
+  [3489] = {
+    enUS = "Khalith shares health with a mate. Keep both in view.",
+    esES = "Khalith comparte vida con su pareja. Mantén a ambos a la vista.",
+  },
+  [3486] = {
+    enUS = "Focus the totems when they appear. The wind totem speeds up the boss’s attacks.",
+    esES = "Ataca los tótems al aparecer. El de viento acelera los ataques del jefe.",
+  },
+  [3485] = {
+    enUS = "Ravus and Darlissa share health. Balance the two groups of followers to avoid an enrage.",
+    esES = "Ravus y Darlissa comparten vida. Reparte las afinidades para evitar que uno de los dos enfurezca.",
+  },
+  [3487] = {
+    enUS = "Stay over five yards from others while marked with a rune. Move out of arcane residue.",
+    esES = "Si tienes la runa, mantente a más de cinco yardas de tus compañeros. Sal de la esencia arcana.",
+  },
+  [3490] = {
+    enUS = "Move away from Fan of Knives and track Sonya as she disappears into shadow.",
+    esES = "Aléjate del abanico de cuchillos y sigue la posición de Sonya cuando se oculte.",
+  },
+  [3488] = {
+    enUS = "Optional boss. Only the other eight encounters count toward the raid achievement. Watch for marks and Rain of Chaos.",
+    esES = "Jefe opcional. El logro de la banda solo exige los otros ocho encuentros. Vigila las marcas y la lluvia de caos.",
+  },
 }

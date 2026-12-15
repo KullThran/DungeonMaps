@@ -84,8 +84,43 @@ B.PortraitFor = shotFor
 -- juego): se enlaza con el jefe del mismo nombre y se recuerda en db.encAlias[mapa][real] = provisional
 local function provisional(b) return math.floor((tonumber(b[8]) or 0) / 8) % 2 == 1 end
 
+-- 71427 identifica los seis encuentros antes guardados por número de criatura.
+local hyjal = { [249790] = 3337, [250070] = 3338, [249787] = 3341,
+  [250074] = 3343, [250076] = 3344, [250077] = 3346 }
+-- CriteriaTree da el nombre del jefe y DungeonEncounter el del encuentro.
+local criteria = {
+  [3337] = { "Bandalar", {koKR = "반달라", ruRU = "Бандалар", zhCN = "班达拉尔", zhTW = "邦達拉爾"} },
+  [3340] = { "Sylvestris Dusksong", {esES = "Sylvestris Cantocaso", esMX = "Sylvestris Cantocaso", frFR = "Sylvestris Chandelaube", koKR = "실베스트리스 더스크송", ptBR = "Sylvestris Melipoente", ruRU = "Сильвестра Сумрачная Песня", zhCN = "希尔维斯翠丝·暮歌", zhTW = "席兒維絲翠‧暮歌"} },
+  [3341] = { "Anara Chillwind", {esES = "Anara Viento Gélido", esMX = "Anara Viento Gélido", frFR = "Anara Noroît", koKR = "아나라 칠윈드", ptBR = "Anara Ventogelante", ruRU = "Анара Холодный Ветер", zhCN = "阿娜拉·寒风", zhTW = "安娜拉‧冰風"} },
+  [3342] = { "Elder Minderel", {deDE = "Ältester Minderel", esES = "Anciano Minderel", esMX = "Ancestro Minderel", frFR = "Ancien Minderel", koKR = "장로 민데렐", ptBR = "Minderel Ancião", ruRU = "Старейшина Миндерел", zhCN = "长者敏德雷尔", zhTW = "明德瑞"} },
+  [3485] = { "Ravus and Darlissa", {deDE = "Ravus und Darlissa", esES = "Ravus y Darlissa", esMX = "Ravus y Darlissa", frFR = "Ravus et Darlissa", koKR = "라부스와 달리사", ptBR = "Ravus e Darlissa", ruRU = "Равий и Дарлисса", zhCN = "拉弗斯与达莉莎", zhTW = "拉弗斯和妲莉莎"} },
+}
+function B.CriteriaName(enc, locale)
+  local t = criteria[enc]
+  return t and (t[2][locale or "enUS"] or t[1])
+end
+
+local function migrateHyjal(db)
+  if not db then return end
+  local function move(t, old, new)
+    if type(t) ~= "table" or t[old] == nil then return end
+    if t[new] == nil then t[new] = t[old] end
+    t[old] = nil
+  end
+  for old, new in pairs(hyjal) do
+    for _, key in ipairs({ "learned", "portraits", "reports" }) do
+      if type(db[key]) == "table" then move(db[key][2981], old, new) end
+    end
+    local k, r = db.bossKills, db.bossTrackerRun
+    if type(k) == "table" and k.mid == 2981 then move(k.set, old, new) end
+    if type(r) == "table" and r.mid == 2981 then move(r.kills, old, new) end
+  end
+  if type(db.encAlias) == "table" then db.encAlias[2981] = nil end
+end
+
 function B.Canon(id, enc, name)
   if not (id and enc) then return enc end
+  if id == 2981 then return hyjal[enc] or enc end
   local A = ns.db and type(ns.db.encAlias) == "table" and ns.db.encAlias[id]
   if type(A) == "table" and A[enc] then return A[enc] end
   local data = ns.BossData and ns.BossData[id]
@@ -121,12 +156,14 @@ local function build(id)
       local m = { kind = "boss", enc = b[1], order = b[2], name = b[3], lname = b[4], at = b[5] or {}, path = b[6] or nil,
         display = b[7], flags = b[8] or 0 }
       local l = learned[b[1]]
-      if #m.at == 0 and type(l) == "table" and l[1] and l[2] then
+      -- Las estimaciones de banda se pueden corregir con una lectura directa del jugador.
+      local estimate = (id == 2981 or id == 3052) and m.flags % 2 == 1
+      if (#m.at == 0 or estimate) and type(l) == "table" and l[1] and l[2] then
         -- sin sitio en los datos: el aprendido en el juego (o recibido) ocupa su lugar
         m.at, m.learned = { { l[1], l[2], l[3] or 0 } }, true
         if (not m.display or m.display == 0) and l[5] then m.display = l[5] end
       end
-      if #m.at == 0 and ns.Contribute and ns.Contribute.Consensus then
+      if (#m.at == 0 or (estimate and not m.learned)) and ns.Contribute and ns.Contribute.Consensus then
         -- si no, lo que han reunido varios jugadores (aportaciones)
         local cx, cy, cz = ns.Contribute.Consensus(id, b[1])
         if cx then m.at, m.fromPlayers = { { cx, cy, cz or 0 } }, true end
@@ -176,7 +213,11 @@ local function look(m) return (m.kind == "rare" or m.rare) and "rare" or "boss" 
 B.Look = look
 
 local function hasSpot(id, enc)
-  for _, m in ipairs(B.List(id)) do if m.enc == enc and m.at and #m.at > 0 then return true end end
+  for _, m in ipairs(B.List(id)) do
+    if m.enc == enc and m.at and #m.at > 0 then
+      return not (m.approx and (id == 2981 or id == 3052))
+    end
+  end
   return false
 end
 
@@ -261,7 +302,7 @@ local function readLockouts(id)
         local bossName, _, isKilled = Call(GetSavedInstanceEncounterInfo, i, e)
         if isKilled and bossName then
           for _, m in ipairs(B.List(id)) do
-            if m.kind == "boss" and (m.name == bossName or (m.lname and m.lname[GetLocale and GetLocale() or ""] == bossName)) then
+            if m.kind == "boss" and (m.name == bossName or B.CriteriaName(m.enc, GetLocale()) == bossName or (m.lname and m.lname[GetLocale and GetLocale() or ""] == bossName)) then
               killed[m.enc] = true
             end
           end
@@ -420,13 +461,20 @@ local function onMessage(prefix, text, _, sender)
   if type(text) ~= "string" or text:sub(1, 3) ~= "B1:" then return end
   local id, enc, x, y, z, display, name = text:match("^B1:(%d+):(%d+):(%-?%d+):(%-?%d+):(%-?%d+):(%d+):(.*)$")
   id, enc = tonumber(id), tonumber(enc)
+  enc = B.Canon(id, enc)
   if not (id and enc and ns.Maps[id]) or hasSpot(id, enc) then return end
+  if id == 2981 or id == 3052 then
+    local known
+    for _, b in ipairs(ns.BossData[id].bosses) do if b[1] == enc then known = true break end end
+    if not known or not ns.MapContains(ns.Maps[id], tonumber(x) / 10, tonumber(y) / 10, tonumber(z)) then return end
+  end
   if name == "" then name = nil end
   store(id, enc, tonumber(x) / 10, tonumber(y) / 10, tonumber(z), name, tonumber(display))
 end
 
 function B.Init()
   if registered then return end
+  migrateHyjal(ns.db)
   registered = true
   local f = CreateFrame("Frame")
   f:RegisterEvent("ENCOUNTER_START")

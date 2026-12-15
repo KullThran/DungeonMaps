@@ -740,6 +740,9 @@ function QN.OnShared(text, src)
     local mid, key, kills, list, tail = text:match("^L:(%d+):([en]%d+):(%d+):([%dx,]*)(.*)$")
     mid, kills = tonumber(mid), tonumber(kills)
     if not (mid and learnable(mid) and kills and kills <= 50) then return false end
+    if mid == 2981 and key:sub(1, 1) == "e" then
+      key = "e" .. ns.Bosses.Canon(mid, tonumber(key:sub(2)))
+    end
     local name = tail:match("^~(.+)$")
     if tail ~= "" and not name then return false end
     S.loot[mid] = S.loot[mid] or {}

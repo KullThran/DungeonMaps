@@ -199,6 +199,7 @@ local function help()
     { " route", "help_route" },
     { " locate", "help_locate" },
     { " scale <50-150>", "help_scale" },
+    { " group", "help_group" },
     { " status", "help_status" },
     { " mode", "help_mode" },
     { " welcome", "help_welcome" },
@@ -212,7 +213,7 @@ end
 local ALIAS = {
   ayuda = "help", indice = "index", ["índice"] = "index", minimapa = "minimap",
   mapa = "worldmap", mundo = "worldmap", tecla = "worldmap", localizar = "locate",
-  escala = "scale", estado = "status", modo = "mode",
+  escala = "scale", estado = "status", grupo = "group", modo = "mode",
   opciones = "options", config = "options", opt = "options", ajustes = "options",
   capas = "layers", bienvenida = "welcome", ["bienvenido"] = "welcome", intro = "welcome",
   jefes = "bosses", boss = "bosses", raros = "bosses",
@@ -279,10 +280,13 @@ SlashCmdList.DUNGEONMAPS = function(msg)
     -- tamaño de la ventana: 0.5-1.5 o 50-150 (%)
     if v and v > 3 then v = v / 100 end
     if v and v >= 0.5 and v <= 1.5 then ns.Options.SetScale(v, true) end
+  elseif cmd == "group" then
+    ns.Allies.Report()
   elseif cmd == "status" then
     local id, map = ns.CurrentInstance()
     ns.Print(T("instance", tostring(id), map and ns.MapName(map) or T("no_map_data")))
     ns.Print(T("locator_state", ns.Locator.IsRunning() and T("running") or T("not_running"), ns.Locator.Status()))
+    if id then ns.Print("%s", ns.Allies.Status()) end
     ns.Print("%s", ns.Locator.Debug())
     -- dónde estás en la instancia (x, y, z del mapa), para colocar a mano un NPC o un objeto
     local px, py, pz, _, _, fixed = ns.Locator.Get()

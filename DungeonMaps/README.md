@@ -7,6 +7,13 @@ mapas siguen en el atlas).
 
 ## Qué hace
 
+- **Bandas de Forever.** Cima Hyjal y Cavernas del Túmulo incluyen el suelo para el localizador,
+  los encuentros y consejos en español. Los marcadores iniciales de jefe son aproximados.
+  Cuando hay una medición fiable aprendida en partida, el mapa le da prioridad.
+  Cavernas cuenta ocho encuentros para el logro y muestra a Umbrinoth con un signo +.
+- **Encargos de Pix Xizzix.** Cada mazmorra muestra sus propios objetivos. Comprueba en Bahía
+  del Botín qué encargo semanal está disponible. Las ofertas sin confirmar aparecen aparte.
+
 - **Mapa del mundo (M):** dentro de una instancia, el mapa del mundo muestra la planta de la
   instancia con los colores reales del juego, piezas unidas sin marcos, y tu flecha del juego.
   - La rueda hace zoom y arrastrar mueve el mapa. El clic derecho vuelve a seguirte.
@@ -95,10 +102,13 @@ mapas siguen en el atlas).
 - **Atajo de teclado:** Mayús+J por defecto (se pone una sola vez, la primera vez que entras sin tecla
   para él; si lo cambias o lo quitas se respeta). En General, un botón para elegir la tecla que abre y
   cierra las opciones (acción `DUNGEONMAPS_OPTIONS` de `Bindings.xml`; también en el menú Teclado del juego, AddOns).
-- **Aliados dentro de la instancia:** los miembros del grupo que también usan Dungeon Maps
-  aparecen con el color de su clase en el minimapa, el mapa del mundo y el atlas. Cada uno
-  comparte su posición calculada con el grupo por mensajes de addon (como mucho una vez por
-  segundo). Se puede dejar de ver a los demás o dejar de compartir la tuya en General.
+- **Aliados dentro de la instancia**. Las marcas usan el color de clase. El borde rojo indica
+  muerte o fantasma, y el gris indica desconexión. En el atlas y en M, pasa el ratón sobre
+  la marca para ver el estado y la distancia. Las flechas verticales indican desnivel.
+  Las marcas antiguas se atenúan a los seis segundos y caducan a los doce, o al minuto
+  si el cliente bloquea temporalmente los mensajes. Si el juego oculta las coordenadas,
+  tus compañeros deben usar Dungeon Maps y compartir su posición. En General se pueden
+  desactivar por separado la visualización y el envío de tu posición.
 - **Idiomas:** todos los del cliente (enUS, esES, esMX, deDE, frFR, itIT, ptBR, ruRU, koKR,
   zhCN y zhTW), incluidos los nombres de las instancias. En General hay un desplegable para
   usar otro idioma que el del cliente; el cambio se aplica al recargar la interfaz.
@@ -113,13 +123,18 @@ mapas siguen en el atlas).
 
 ## Cómo sabe dónde estás
 
-Dentro de las instancias el juego no da coordenadas a los addons, pero el sistema de
-navegación sí informa de la distancia al objetivo que sigues. Dungeon Maps sigue por
-turnos varios puntos de vuelo, cuya posición conoce, y combina esas distancias con un
-filtro de Kalman extendido. La altura se ajusta a las salas que tienes debajo.
+Dungeon Maps prefiere las coordenadas del juego cuando son válidas para la instancia.
+También puede combinar distancias a puntos de vuelo mediante un filtro de Kalman extendido.
+La altura mostrada se ajusta al suelo cercano sin cambiar las medidas del filtro.
 
-Mientras estás en la instancia tu objetivo seguido se sustituye. Al salir se restaura.
-Si sigues otra cosa a propósito, el localizador se pone en pausa.
+Si esas distancias faltan, se usan los marcadores de navegación que proyecta la cámara,
+tu movimiento y los datos disponibles de terreno y enemigos. Si no hay datos de suelo,
+la cámara necesita dos estimaciones coherentes antes de compartir una posición.
+El seguimiento del juego se usa temporalmente para observar los marcadores.
+
+Una flecha tenue indica una estimación provisional. El minimapa conserva su mapa nativo
+cuando funciona el motor propio y añade los aliados si puede situarlos. Si el localizador
+te pide girar la cámara, hazlo despacio y deja un momento la vista quieta.
 
 ## Opciones
 
@@ -140,7 +155,8 @@ derecho ahí abre el atlas).
 | `/dmaps mapa` | planta de la instancia dentro del mapa del mundo sí/no |
 | `/dmaps localizar` | localizador sí/no |
 | `/dmaps escala 80` | tamaño de la ventana (50-150 %) |
-| `/dmaps estado` | diagnóstico |
+| `/dmaps estado` | diagnóstico, estado personal y aliados con posición reciente |
+| `/dmaps grupo` | estado y distancias en yardas. ≈ indica una estimación en línea recta que incluye la altura |
 | `/dmaps modo` | cambia el método de dibujo de las teselas, si se ven mal |
 | `/dmaps version` | muestra la versión instalada |
 | `/dmaps bienvenida` | vuelve a abrir la bienvenida |

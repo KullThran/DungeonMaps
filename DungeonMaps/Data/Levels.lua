@@ -1,5 +1,5 @@
 -- Dungeon Maps: rango de nivel de cada instancia (generado por tools/find_levels.py; no se toca a mano).
--- Mínimo: el nivel para el que el cliente de Forever ajusta la instancia (ContentTuning de wowf 1.60.1.71346).
+-- Mínimo: el nivel para el que el cliente de Forever ajusta la instancia (ContentTuning de wowf 1.60.1.71427).
 -- Máximo: el nivel de sus misiones, acotado a mínimo + 5 .. mínimo + 10 (el cliente no lo trae).
 -- Levels[mapa] = { mínimo, máximo }; sin entrada, no se sabe (campos de batalla e instancias sin dato).
 
@@ -40,5 +40,6 @@ ns.Levels = {
   [2999] = {15, 22},  -- Ruins of Lordaeron
   [3001] = {60, 60},  -- The Shaper's Terrace
   [3039] = {40, 45},  -- Krol'dok Stronghold
+  [3052] = {60, 60},  -- The Barrow Deeps
   [3065] = {13, 18},  -- The Hall of Thanes
 }

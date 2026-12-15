@@ -75,7 +75,12 @@ local function bossOf(id, enc)
   for _, b in ipairs(d.bosses) do if b[1] == enc then return b end end
 end
 
-local function hasDataSpot(b) return type(b[5]) == "table" and #b[5] > 0 end
+local function hasDataSpot(b)
+  -- Un punto provisional de las bandas no invalida las mediciones de los jugadores.
+  if b[1] and ((b[1] >= 3337 and b[1] <= 3349) or (b[1] >= 3483 and b[1] <= 3491))
+      and (b[8] or 0) % 2 == 1 then return false end
+  return type(b[5]) == "table" and #b[5] > 0
+end
 local function hasDataPortrait(b) return (tonumber(b[7]) or 0) > 0 end
 
 -- retrato recibido de un boss que los datos traen sin él (el propio, si lo hay, manda)

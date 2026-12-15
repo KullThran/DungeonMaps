@@ -79,7 +79,7 @@ local nextSolve, nextFix, lastFixAt, fails = 0, 0, -1e9, 0
 local nextLogFix, nextLogWin, nextLog = 0, 0, 0
 local blocked = false        -- el juego no deja cambiar de objetivo: no se insiste
 local pausedUntil = 0
-local stats = { reads = 0, solves = 0, fails = 0, fixes = 0 }
+local stats = { reads = 0, solves = 0, fails = 0, fixes = 0, ground = 0 }
 local lastRun = RUN
 local BACK_RATIO = 4.5 / 7   -- andar hacia atrás: 4,5 yd/s frente a 7 corriendo
 local LOG_EVERY = 5          -- la línea "B;" del registro (estado): antes cada 0,5 s y llenaba un tercio
@@ -129,7 +129,7 @@ local function wrap(a) return (a + pi) % (2 * pi) - pi end
 -- dónde estás (mundo: X norte, Y oeste): lo que dice el motor, o el centro de la instancia
 local function where()
   local Mo = ns.Motor
-  if Mo and Mo._Estimate then
+  if Mo and Mo._Estimate and not stats.alone then
     local x, y, z, spread = Mo._Estimate()
     if x then return -y, -x, z, spread end
   end
@@ -151,7 +151,7 @@ end
 -- una línea en el registro del motor (para estudiar luego qué pasó en el juego)
 local function log(fmt, ...)
   local Mo = ns.Motor
-  if Mo and Mo.LogLine then Mo.LogLine(fmt:format(...)) end
+  if not stats.alone and Mo and Mo.LogLine then Mo.LogLine(fmt:format(...)) end
 end
 
 local function fovNow()
@@ -366,6 +366,8 @@ local function yawNow(now)
 end
 
 local function updateFacing(now, dt)
+  local direct = Call(GetPlayerFacing)
+  if type(direct) == "number" then facing = direct; return end
   local R, L = button("RightButton"), button("LeftButton")
   local fresh = yaw and now - yawAt < FRESH
   local yw = yawNow(now)
@@ -592,6 +594,36 @@ local function solve(now)
   B.SolveJob()
 end
 
+-- El zoom es un máximo. Si una pared adelanta la cámara, la posición
+-- nominal puede quedar bajo el suelo. Recorremos el rayo desde la cámara
+-- hasta el zoom, en yardas de mundo. Solo acortamos ante un cruce único y
+-- continuo. Dos pisos posibles, saltos y ángulos rasantes no son evidencia.
+function B.GroundFix(r, zoom)
+  local A, Mo = ns.Ajuste, ns.Motor
+  local x, y, z = A.Player(r, zoom)
+  if not (Mo and Mo.FloorAt and r.hx and zoom >= 5 and zoom <= 100
+      and r.pitch > 0.30 and r.rms < 2.5 and r.sig < 16 and r.sigZ < 20)
+      or Call(IsFalling) or Call(IsSwimming) then return x, y, z end
+  local near = Mo.FloorAt(-y, -x, z, 2.5, 2.5)
+  if near then return x, y, z end
+  local prev, gap, hit
+  for d = 0, math.ceil(zoom) do
+    local X, Y, Z = A.Pivot(r.x, r.y, r.z, r.yaw, r.pitch, min(d, zoom))
+    Z = Z - A.HEAD
+    local h = Mo.FloorAt(-Y, -X, Z, 3, 3)
+    if h and prev and abs(h-prev) <= 1.5 and gap > 0 and Z <= h then
+      if hit then return x, y, z end
+      hit = d - 1 + (min(d, zoom) - d + 1) * gap / (gap + h - Z)
+    end
+    prev, gap = h, h and Z - h
+  end
+  if not hit or hit < 1 or hit > zoom - 2 then return x, y, z end
+  local X, Y, Z = A.Pivot(r.x, r.y, r.z, r.yaw, r.pitch, hit)
+  local ground = Mo.FloorAt(-Y, -X, Z - A.HEAD, 1, 1)
+  if not ground then return x, y, z end
+  return X, Y, ground, hit
+end
+
 -- un trozo del ajuste; al acabar, el rumbo a la brújula y la posición al motor
 function B.SolveJob()
   local j = job
@@ -618,15 +650,19 @@ function B.SolveJob()
     return
   end
   fails = 0
-  local px, py, pz = A.Player(r, j.zoom)
+  -- Evitar que una búsqueda larga o un cambio de zoom introduzcan un punto antiguo.
+  if now - j.t0 > 2 or abs(zoomNow() - j.zoom) > 1 then return end
+  local px, py, pz, reach = B.GroundFix(r, j.zoom)
+  if reach then stats.ground = stats.ground + 1 end
   -- ¿lejos del anterior (corrido lo que has andado)? Un sitio malo que cuadra por casualidad no
   -- salta solo: hace falta que el siguiente diga lo mismo
   local function far(q)
     local dn, dw = px - (q[1] + j.n0 - q.n), py - (q[2] + j.w0 - q.w)
     return sqrt(dn * dn + dw * dw) > max(JUMP, 3 * r.sig + 5)
   end
+  if held and j.t0 - held.t > JUMP_KEEP then held = nil end
   if sol and j.t0 - sol.t < JUMP_KEEP and far(sol) and not (held and not far(held)) then
-    held = { px, py, pz + A.HEAD, n = j.n0, w = j.w0 }
+    held = { px, py, pz + A.HEAD, n = j.n0, w = j.w0, t = j.t0 }
     if now >= nextLogFix then
       nextLogFix = now + LOG_FIX
       log("BF;-;salto;%d;%.1f;%.1f;;%s", r.n, r.rms, r.sig, j.global and "g" or "")
@@ -635,7 +671,23 @@ function B.SolveJob()
   end
   held = nil
   learnLens(r, j.W, j.H)
-  sol = { px, py, pz + A.HEAD, n = j.n0, w = j.w0, t = j.t0, scale = r.scale }
+  -- Sin malla de suelo, exigir dos ventanas de cámara concordantes antes
+  -- de centrar el plano o compartir la posición. Se compensa la marcha.
+  local stable = false
+  if stats.alone then
+    local prev = stats.reference
+    if prev and j.t0 - prev.t <= 2.5 and r.sig <= 15 and r.sigZ <= 24 and r.rms <= 3
+        and (px-prev[1]-j.n0+prev.n)^2 + (py-prev[2]-j.w0+prev.w)^2 <= 100
+        and abs(pz + A.HEAD - prev[3]) <= 8 then
+      stable = j.t0 - prev.t >= 0.8 or (sol and sol.stable)
+    else
+      stats.reference = nil
+    end
+  end
+  sol = { px, py, pz + A.HEAD, n = j.n0, w = j.w0, t = j.t0, scale = r.scale, sig = r.sig, stable = stable }
+  if stats.alone and (not stats.reference or stable and j.t0-stats.reference.t >= 0.8) then
+    if r.sig <= 15 and r.sigZ <= 24 and r.rms <= 3 then stats.reference = sol end
+  end
   -- el rumbo del ajuste (y lo que gira), si no hay ya uno más nuevo de una lectura suelta
   if not yawAt or yawAt <= j.t0 then yaw, yawAt, pitch, yawRate = r.yaw, j.t0, r.pitch, r.rate or 0 end
   lastFixAt = now
@@ -647,8 +699,8 @@ function B.SolveJob()
   local sig = r.sig
   stats.fixes = stats.fixes + 1
   log("BF;%d;%.1f;%.1f;%.1f;%.1f;%.1f;%.3f;%.2f;%d;%s;%.3f;%.3f;%.1f", r.n, r.rms, sig, -py, -px, pz, r.scale,
-    r.rate or 0, j.frames, j.global and "g" or "", r.yaw, r.pitch, r.dist or j.zoom)
-  if Mo and Mo.Fix then Mo.Fix(-py, -px, pz, sig, r.sigZ + 3) end
+    r.rate or 0, j.frames, j.global and "g" or "", r.yaw, r.pitch, reach or r.dist or j.zoom)
+  if not stats.alone and Mo and Mo.Fix then Mo.Fix(-py, -px, pz, sig, r.sigZ + 3) end
 end
 
 -- Modo compartido: el otro addon cambia el punto seguido; cada vez que el marcador ha tenido
@@ -716,6 +768,7 @@ local function ringStep(now)
     end
     return
   end
+  if ns.Locator and ns.Locator.Probe then ns.Locator.Probe(now) end
   local x, y, W, H, clamped = screen()
   if x then
     local xr, yr = x - W / 2, y - H / 2
@@ -743,11 +796,16 @@ function B.Step(now)
   if not on then return end
   -- sin pasos un rato (mandaban las distancias, o el mapa del juego): el seguimiento ya no es nuestro
   if lastNow and now - lastNow > 0.3 then
-    cur = nil
-    if mode ~= "share" then mode = "ring" end
+    B.Lost()
   end
   local dt = lastNow and min(now - lastNow, 0.5) or 0
   lastNow = now
+  if stats.alone then B.Odometer(Call(GetUnitSpeed,"player"),dt) end
+  local w, h, zoom = Call(GetScreenWidth), Call(GetScreenHeight), zoomNow()
+  if stats.width and (stats.width ~= w or stats.height ~= h or abs(zoom - stats.zoom) > 0.5 or stats.fov ~= fovNow()) then
+    job, win, held, lastRd, stats.reference = nil, {}, nil, nil, nil
+  end
+  stats.width, stats.height, stats.zoom, stats.fov = w, h, zoom, fovNow()
   if job then B.SolveJob() end
   if now >= nextLog then
     nextLog = now + LOG_EVERY
@@ -781,6 +839,7 @@ function B.Odometer(speed, dt)
     speed = fx < 0 and lastRun * BACK_RATIO or lastRun
   end
   if not facing then return nil end
+  if (not yawAt or GetTime() - yawAt > 3) and not Call(GetPlayerFacing) then return nil end
   local rel = (fx == 0 and sx == 0) and 0 or atan2(sx, fx)
   local d = facing + rel
   local l = speed * dt
@@ -799,9 +858,28 @@ function B.Usable()
 end
 
 -- ¿da rumbo ahora mismo? (para el estado del mapa)
+function B.Shared() return on and mode == "share" end
+
+function B.Hint()
+  if not on then return end
+  if blocked or GetTime() < pausedUntil then return ns.T("paused_other") end
+  if mode == "share" then return ns.T("compass_shared") end
+  if stats.reads >= 15 and fails >= 3 and GetTime()-lastFixAt > 4 then return ns.T("compass_turn") end
+end
+
 function B.Working() return on and yaw ~= nil and GetTime() - yawAt < 3 end
 
-function B.Start(wx, wy, wz)
+function B.Position()
+  if not on or not stats.alone or not sol then return end
+  local age = GetTime() - sol.t
+  if age > 2 then return end
+  local speed = Call(GetUnitSpeed, "player") or (moving() and lastRun or 0)
+  local errorYd = max(3,sol.sig) + age * speed
+  return -(sol[2]+ODO.w-sol.w), -(sol[1]+ODO.n-sol.n), sol[3]-ns.Ajuste.HEAD,
+    Call(GetPlayerFacing) or facing, errorYd, sol.stable and errorYd <= 18 and age <= 1.5, speed
+end
+
+function B.Start(wx, wy, wz, alone)
   hookKeys()
   cx, cy, cz = wx or 0, wy or 0, wz or 0
   list, byId = {}, {}
@@ -818,7 +896,7 @@ function B.Start(wx, wy, wz)
   ODO.n, ODO.w = 0, 0
   nextSolve, nextFix, lastFixAt, fails = 0, 0, -1e9, 0
   nextLogFix, nextLogWin, nextLog = 0, 0, 0
-  stats = { reads = 0, solves = 0, fails = 0, fixes = 0 }
+  stats = { reads = 0, solves = 0, fails = 0, fixes = 0, ground = 0, alone = alone }
   strikes, bad = {}, {}
   LAT.t, LAT.samples, LAT.open = nil, {}, false
   edgeSeen.key = nil
@@ -828,16 +906,19 @@ function B.Stop() on = false; cur = nil; job = nil end
 
 -- el localizador dejó el seguimiento (mapa del juego a la vista): hay que volver a apuntar
 function B.Lost()
-  cur = nil
+  stats.reference = nil
+  cur, prevA, job, lastRd, held, sol, win = nil, nil, nil, nil, nil, nil, {}
+  yaw, yawAt, pitch, facing, yawRate, lastNow = nil, nil, nil, nil, 0, nil
+  LAT.open = false
   if mode ~= "share" then mode = "ring" end
 end
 
 function B.Debug()
   if not on then return "brújula: parada" end
-  return ("brújula: %s, rumbo %s, cámara %s, %d lecturas, %d ajustes (%d sin posición), %d posiciones, %d en el anillo%s"):format(mode,
+  return ("brújula: %s, rumbo %s, cámara %s, %d lecturas, %d ajustes (%d sin posición), %d posiciones, %d en el anillo, %d cruces de suelo%s"):format(mode,
     facing and ("%.0f°"):format(math.deg(facing) % 360) or "-",
     yaw and ("%.0f° hace %.1f s"):format(math.deg(yaw) % 360, GetTime() - yawAt) or "-",
-    stats.reads, stats.solves, stats.fails, stats.fixes, #ring, blocked and " (bloqueada)" or "")
+    stats.reads, stats.solves, stats.fails, stats.fixes, #ring, stats.ground, blocked and " (bloqueada)" or "")
 end
 
 -- si el juego no deja cambiar de objetivo (acción bloqueada), no se vuelve a intentar
@@ -851,7 +932,7 @@ ev:SetScript("OnEvent", function(_, event, who, what)
     local over
     if GetMouseFoci then
       local ok, foci = pcall(GetMouseFoci)
-      over = ok and type(foci) == "table" and foci[1] or nil
+      over = ok and ns.Plain(foci) and type(foci) == "table" and ns.Plain(foci[1]) or nil
     elseif GetMouseFocus then
       local ok, f = pcall(GetMouseFocus)
       over = ok and f or nil
@@ -871,6 +952,7 @@ if ns.Motor and ns.Motor.SetOdometer then
     if ping then pdx, pdy = ping(speed, dt) end
     local dx, dy = B.Odometer(speed, dt)
     if dx then return dx, dy end
+    if on and pdx and pdy then ODO.n, ODO.w = ODO.n - pdy, ODO.w - pdx end
     return pdx, pdy
   end)
 end

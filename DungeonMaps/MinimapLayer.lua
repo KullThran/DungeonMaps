@@ -44,7 +44,7 @@ local function build()
   needle = ns.NewPlayerArrow(top, "minimap", 32)
   needle.frame = top
 
-  info = top:CreateFontString(nil, "OVERLAY")
+  info = holder:CreateFontString(nil, "OVERLAY")
   info:SetFont(ns.FONT_TEXT, 9, "OUTLINE")
   info:SetPoint("BOTTOM", holder, "BOTTOM", 0, 6)
   info:SetTextColor(1, 0.92, 0.75)
@@ -53,23 +53,36 @@ end
 
 local bare = false   -- ya está todo escondido (motor propio): no se repite en cada fotograma
 local function onUpdate()
-  -- con el motor propio (dentro de las mazmorras) el minimapa del juego ya te pone bien:
-  -- no se pinta nada encima
+  local x, y, z, heading, sigma, fixed = ns.Locator.Get()
+  local rotating = Call(GetCVar, "rotateMinimap") == "1"
+  local radius = Call(C_Minimap and C_Minimap.GetViewRadius)
+  if type(radius) ~= "number" or not (radius > 0) then radius = 150 end
   if ns.Locator.UsingMotor and ns.Locator.UsingMotor() then
-    if bare then return end
-    bare = true
-    needle.frame:Hide()
-    holder.backdrop:Hide()
-    canvas.frame:Hide()
-    ns.Allies.HideAll("mini")
-    ns.Bosses.HideAll("mini")
-    ns.QuestLoot.HideAll("mini")
-    ns.ZoneLayer.HideAll("mini")
+    -- El mapa y la flecha nativos ya están centrados. Proyectar solo el
+    -- grupo, sin taparlos ni volver a dibujar las teselas.
+    if not bare then
+      bare = true
+      needle.frame:Hide()
+      holder.backdrop:Hide()
+      canvas.frame:Hide()
+      ns.Bosses.HideAll("mini")
+      ns.QuestLoot.HideAll("mini")
+      ns.ZoneLayer.HideAll("mini")
+    end
+    info:SetText(ns.db.miniLabel and ns.Locator.Status() or "")
+    local facing = rotating and Call(GetPlayerFacing)
+    if not fixed or (rotating and not (facing or heading)) then
+      ns.Allies.HideAll("mini")
+      return
+    end
+    canvas.ox, canvas.oy, canvas.scale = x, y, holder:GetWidth() / (2 * radius)
+    canvas.rot = rotating and (facing or heading) or 0
+    canvas.rc, canvas.rs = math.cos(canvas.rot), math.sin(canvas.rot)
+    canvas.zFilter = ns.db.floors ~= "all" and z or nil
+    ns.Allies.Draw("mini", holder, canvas, not minimapIsSquare() and mask or nil)
     return
   end
   bare = false
-  local x, y, z, heading, sigma, fixed = ns.Locator.Get()
-  local rotating = Call(GetCVar, "rotateMinimap") == "1"
   -- el minimapa siempre está centrado en ti: la flecha va en el centro aunque la posición
   -- todavía se esté calculando; solo la planta espera a tener posición
   local lvl = math.min(9000, Minimap:GetFrameLevel() + 60)
@@ -91,7 +104,6 @@ local function onUpdate()
   canvas.frame:Show()
   holder.backdrop:Show()
 
-  local radius = Call(C_Minimap and C_Minimap.GetViewRadius) or 150
   local w = holder:GetWidth()
   canvas.scale = (w / 2) / radius
   canvas.ox, canvas.oy = x, y
@@ -127,6 +139,7 @@ function M.Refresh()
     active = true
   else
     holder:Hide()
+    ns.Allies.HideAll("mini")
     ns.Bosses.HideAll("mini")
     ns.QuestLoot.HideAll("mini")
     holder:SetScript("OnUpdate", nil)

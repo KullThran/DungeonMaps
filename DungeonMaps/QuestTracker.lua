@@ -87,7 +87,7 @@ end
 local function objectives(id)
   local CQ = C_QuestLog
   if not (CQ and CQ.GetQuestObjectives) then return nil end
-  local ok, list = pcall(CQ.GetQuestObjectives, id)
+  local ok, list = pcall(CQ.GetQuestObjectives, ns.QuestLoot.ActiveID(id))
   return ok and type(list) == "table" and list or nil
 end
 

@@ -92,6 +92,8 @@ fromDungeons()
 
 local pickSpots   -- sitio de fuera del bando del jugador (más abajo)
 
+local variants = { [6403] = 99435, [7498] = 84548, [7500] = 84549, [7499] = 84550,
+  [7508] = 84556, [7509] = 84557 }
 function QL.Quests(mid)
   local m = merged[mid]
   if m then return m end
@@ -102,8 +104,32 @@ function QL.Quests(mid)
   else
     local seen = {}
     m = {}
-    for _, q in ipairs(base or EMPTY) do m[#m + 1] = q; seen[q[1]] = true end
-    for _, q in ipairs(extra) do if not seen[q[1]] then m[#m + 1] = q end end
+    for _, q in ipairs(base or EMPTY) do m[#m + 1] = q; seen[q[1]] = #m end
+    for id, alt in pairs(variants) do seen[alt] = seen[alt] or seen[id] end
+    for _, q in ipairs(extra) do
+      local i = seen[q[1]]
+      if not i then
+        m[#m + 1] = q
+      else
+        -- Completar una ficha publicada con sitios aprendidos sin mutar la base.
+        local copy = {}
+        for k, v in pairs(m[i]) do copy[k] = v end
+        for _, role in ipairs({ "start", "finish" }) do
+          local p, learned = copy[role], q[role]
+          if learned and not p then
+            copy[role] = learned
+          elseif learned and p and p.id == learned.id and p.kind == learned.kind
+              and not (p.i or p.o or p.w or p.pts) then
+            local mergedPlace = {}
+            for k, v in pairs(p) do mergedPlace[k] = v end
+            for k, v in pairs(learned) do if mergedPlace[k] == nil then mergedPlace[k] = v end end
+            copy[role] = mergedPlace
+          end
+        end
+        if not copy.obj or #copy.obj == 0 then copy.obj = q.obj end
+        m[i] = copy
+      end
+    end
   end
   pickSpots(m)
   merged[mid] = m
@@ -354,6 +380,14 @@ local function hiddenStatus(id)
   return h or nil
 end
 
+local bookReward = { [84548] = 228464, [84549] = 228466, [84550] = 228465 }
+local function activeID(id)
+  local alt = variants[id]
+  if alt and (logSet[alt] or (not logSet[id] and hiddenStatus(alt))) then return alt end
+  return id
+end
+QL.ActiveID = activeID
+
 local function refreshLog()
   wipe(logSet); wipe(logComplete); wipe(hiddenLog); wipe(implied)
   local CQ = C_QuestLog
@@ -425,9 +459,17 @@ local function impliedDone(id, depth)
   end
   return implied[id]
 end
+-- Variantes que comparten progreso en QuestV2 (71427). No combinar las cuatro
+-- rotaciones de Pix, que tienen objetivos distintos aunque compartan el reinicio.
 rawStatus = function(id)
+  local alt = variants[id]
+  if alt and logSet[alt] then return logComplete[alt] and "ready" or "log" end
   if logSet[id] then return logComplete[id] and "ready" or "log" end
-  if isDone(id) then return "done" end
+  if alt then
+    local on = hiddenStatus(alt)
+    if on then return on end
+  end
+  if isDone(id) or (alt and isDone(alt)) then return "done" end
   return hiddenStatus(id)
 end
 
@@ -451,7 +493,7 @@ end
 
 local requested = {}
 function QL.Title(q)
-  local id = q[1]
+  local id = activeID(q[1])
   local CQ = C_QuestLog
   local t = CQ and (Call(CQ.GetTitleForQuestID, id) or Call(CQ.GetQuestInfo, id))
   if (not t or t == "") and CQ and CQ.RequestLoadQuestByID and not requested[id] then
@@ -634,7 +676,7 @@ local function marked(mid)
   -- y quienes dan otras misiones al lado de la elegida, con su marcador (QuestMarkers.lua)
   local QM = ns.QuestMarkers
   for _, q in ipairs(QL.Quests(mid)) do
-    if q[1] == focus or (auto and logSet[q[1]]) or (QM and QM.ForQuest(q) and not QL.Status(q[1])) then
+    if q[1] == focus or (auto and logSet[activeID(q[1])]) or (QM and QM.ForQuest(q) and not QL.Status(q[1])) then
       out[#out + 1] = q
     end
   end
@@ -1058,7 +1100,19 @@ function QL.Tips(q)
   if t.bc then add(T("ql_tip_bc", titleOf(t.bc))) end
   if t.rep then add(T("ql_tip_rep", standingName(t.rep[2] or 0), factionName(t.rep[1]))) end
   if t.skill then add(T("ql_tip_skill", skillName(t.skill[1]), t.skill[2] or 0)) end
-  if t.rpt then add(T("ql_tip_rpt")) end
+  if q[1] == 94973 or q[1] == 94980 then add(T("ql_dropped_by", "Tunk")) end
+  if q[1] == 93314 then
+    local z = ns.Zones and ns.Zones[2981]
+    local names = {}
+    for _, id in ipairs({ 16590, 16805, 16587 }) do
+      local n = z and z.names and z.names[id]
+      if n then names[#names + 1] = (n[2] and n[2][ns.LOCALE]) or n[1] end
+    end
+    if #names > 0 then add(table.concat(names, " · ")) end
+  end
+  if q[1] == 96075 or q[1] == 96076 or q[1] == 96087 or q[1] == 96088 then
+    add(T("ql_tip_rotation"))
+  elseif t.rpt then add(T("ql_tip_rpt")) end
   return out
 end
 
@@ -1075,7 +1129,7 @@ function QL.QuestTypes(q)
   local t = ns.QuestTips and ns.QuestTips[q[1]] or EMPTY_LIST
   local L = ns.QuestLearn and ns.QuestLearn.Tips and ns.QuestLearn.Tips(q[1]) or EMPTY_LIST
   local CQ = C_QuestLog
-  local info = CQ and Call(CQ.GetQuestTagInfo, q[1])
+  local info = CQ and Call(CQ.GetQuestTagInfo, activeID(q[1]))
   local tag = type(info) == "table" and info.tagName
   local tagID = type(info) == "table" and info.tagID
   -- "Mazmorra" (81) y "Banda" (62) sobran: todas las de este panel lo son
@@ -1740,7 +1794,7 @@ local function questSections(mid)
   local shown, done = 0, 0
   local rootOf, stepOf = chainsOf(mid)
   -- Secciones: cada misión suelta o cadena (por el paso que toca) va a una sola, por este orden de
-  -- prioridad: repetibles (siempre en la suya, llevándolas o no) > hechas > en tu registro > de clase > aún no disponibles > empiezan con un
+  -- prioridad: fuera de temporada sin coger > repetibles > hechas > en tu registro > de clase > aún no disponibles > empiezan con un
   -- objeto > empiezan dentro > empiezan fuera. Se pintan en el orden de SECTION_ORDER, cada una con su
   -- cabecera plegable y cuántas lleva; repetibles y hechas empiezan plegadas.
   local units, unitOf = {}, {}
@@ -1784,14 +1838,15 @@ local function questSections(mid)
     end
     local tips = ns.QuestTips and ns.QuestTips[(cur or u[#u])[1]] or EMPTY_LIST
     local key
-    -- las repetibles siempre en su sección (no son nunca "hechas" del todo); las que llevas, marcadas
-    if tips.rpt then
+    -- Una rotación sin confirmar se excluye del contador hasta que el personaje la vea abierta.
+    if cur and not inLog and ns.Seasons and (ns.Seasons.State(cur) or EMPTY_LIST).active == false then
+      key = "season"
+    elseif tips.rpt then
       key = "rpt"
       secs.rpt = secs.rpt or { n = 0, have = 0 }
       if inLog then secs.rpt.have = secs.rpt.have + 1 end
     elseif not cur then key = "done"
     elseif inLog then key = "log"
-    elseif ns.Seasons and (ns.Seasons.State(cur) or EMPTY_LIST).active == false then key = "season"
     elseif (QL.SkillState(cur) or EMPTY_LIST).state and QL.SkillState(cur).state ~= "unknown" then key = "prof"
     elseif cfile then
       key = "cls:" .. cfile
@@ -2173,7 +2228,7 @@ end
 -- objetivos del juego, si la llevas en el registro
 local function logObjectives(id)
   local CQ = C_QuestLog
-  local t = CQ and Call(CQ.GetQuestObjectives, id)
+  local t = CQ and Call(CQ.GetQuestObjectives, activeID(id))
   local out = {}
   if type(t) == "table" then
     for _, o in ipairs(t) do
@@ -2189,7 +2244,7 @@ end
 -- enlace en el chat.
 function QL.Share(q)
   if type(q) ~= "table" then return nil end
-  local id = q[1]
+  local id = activeID(q[1])
   local title = "\"" .. QL.Title(q) .. "\""
   local CQ = C_QuestLog
   local idx = CQ and Call(CQ.GetLogIndexForQuestID, id)
@@ -2425,16 +2480,19 @@ end
 -- Forever, de las listas de misiones de Wowhead Forever, con su experiencia)
 local function rewardsOf(q)
   local QN = ns.QuestLearn
-  local got = QN and QN.Rewards and QN.Rewards(q[1])
+  local id = activeID(q[1])
+  local got = QN and QN.Rewards and QN.Rewards(id)
   local st = QL.Status(q[1])
   if not got and QN and QN.LearnFromLog and (st == "log" or st == "ready") then
-    QN.LearnFromLog(q[1])
-    got = QN.Rewards(q[1])
+    QN.LearnFromLog(id)
+    got = QN.Rewards(id)
   end
   local out = { choice = {}, fixed = {} }
   -- lo aprendido sin ningún objeto (dinero o experiencia solo) no tapa los objetos de los datos
   local learnedItems = got and (#(got.c or EMPTY_LIST) + #(got.r or EMPTY_LIST)) > 0
-  if got and (learnedItems or #(q.rew or EMPTY_LIST) == 0) then
+  if bookReward[id] and not learnedItems then
+    out.fixed[1] = bookReward[id]
+  elseif got and (learnedItems or #(q.rew or EMPTY_LIST) == 0) then
     for _, id in ipairs(got.c or EMPTY_LIST) do out.choice[#out.choice + 1] = id end
     for _, id in ipairs(got.r or EMPTY_LIST) do out.fixed[#out.fixed + 1] = id end
     out.money, out.xp = got.m, got.x

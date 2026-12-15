@@ -316,6 +316,7 @@ local NOKILL = {}
 local PK = {}
 for i = 1, N do PK[i] = NOKILL end
 local estX, estY, estZ, spread, share
+HOLD.lastEstimate, HOLD.advanceX, HOLD.advanceY, HOLD.competingFloor = 0, 0, 0, false
 local core = 0            -- radio (yd) del grupo más denso
 local rival = 0           -- peso del segundo sitio más probable
 local stableSince = 0
@@ -381,7 +382,7 @@ local function seedAround(c, sigma)
     end
     if h then
       n = n + 1
-      PX[n], PY[n], PZ[n], PA[n], PH[n], PW[n] = px, py, h, a, random() * 2 * pi, 1
+      PX[n], PY[n], PZ[n], PA[n], PH[n], PW[n], POFF[n] = px, py, h, a, random() * 2 * pi, 1, 0
     end
   end
   if n == 0 then return spreadAll(nil) end
@@ -488,7 +489,7 @@ local function estimate()
     if candW[q] > w2 and (PX[c] - cx) ^ 2 + (PY[c] - cy) ^ 2 > RIVAL2 then w2 = candW[q] end
   end
   rival = w2 / tot
-  local ox, oy = estX, estY
+  local ox, oy, oz = estX, estY, HOLD.height
   local sx, sy, sz, sw, s2 = 0, 0, 0, 0, 0
   for i = 1, N do
     local dx, dy = PX[i] - cx, PY[i] - cy
@@ -502,7 +503,28 @@ local function estimate()
     sx, sy, sz, sw, s2 = PX[best], PY[best], PZ[best], 1, 0
   end
   estX, estY, estZ = sx / sw, sy / sw, sz / sw
-  core = sqrt(s2 / sw)
+  -- No promediar dos plantas superpuestas. Entre los puntos de la vecindad
+  -- horizontal usamos la banda de alturas con más peso y comprobamos el suelo.
+  local low, high, below, above = 0, 0, 0, 0
+  for i = 1, N do
+    if (PX[i]-cx)^2 + (PY[i]-cy)^2 < CLUSTER2 then
+      if PZ[i] < estZ then
+        low, below = low + PW[i], below + PW[i]*PZ[i]
+      else
+        high, above = high + PW[i], above + PW[i]*PZ[i]
+      end
+    end
+  end
+  HOLD.competingFloor, HOLD.height = false, estZ
+  if low > 0 and high > 0 and above/high - below/low > 9 then
+    HOLD.competingFloor = min(low, high) > 0.25 * sw
+    HOLD.height = low > high and below/low or above/high
+  end
+  HOLD.height = floorAt(estX, estY, HOLD.height, 3, 3) or HOLD.height
+  -- Varianza respecto al centro ponderado, independiente del candidato sorteado.
+  core = sqrt(s2 / sw)  -- margen conservador para descontar enemigos ausentes
+  HOLD.radius = sqrt(max(0, s2 / sw - (estX-cx)^2 - (estY-cy)^2))
+  HOLD.lastEstimate, HOLD.advanceX, HOLD.advanceY = GetTime(), 0, 0
   local acc = 0
   for i = 1, N do
     local dx, dy = PX[i] - estX, PY[i] - estY
@@ -512,6 +534,7 @@ local function estimate()
   share = bw / tot
   -- desde cuándo no salta: una posición que acaba de saltar de sitio aún no es buena
   local now = GetTime()
+  if not oz or abs(HOLD.height - oz) > 10 then HOLD.floorSince = now end
   if not ox or (estX - ox) ^ 2 + (estY - oy) ^ 2 > JUMP2 then stableSince = now end
 end
 
@@ -930,7 +953,8 @@ function M.Bearings(p) if #bearQ < 8 then bearQ[#bearQ + 1] = p end end
 -- quieta): x, y, z del motor (pies) y su error en yd. Pesa como una campana alrededor; si el motor
 -- cree otra cosa, trae unas hipótesis allí.
 function M.Fix(x, y, z, sig, sigZ)
-  if #bearQ < 8 then bearQ[#bearQ + 1] = { fix = true, x = x, y = y, z = z, sig = max(sig or 10, 3), sigZ = sigZ or 10 } end
+  if ns.Maps and ns.Maps[mapID] and not ns.ValidPoint(ns.Maps[mapID], x, y, z) then return end
+  if #bearQ < 8 then bearQ[#bearQ + 1] = { fix = true, at = GetTime(), x = x, y = y, z = z, sig = max(sig or 10, 3), sigZ = max(1, sigZ or 10) } end
 end
 local BEAR_INJECT = 0.05    -- parte de hipótesis nuevas en la línea de cada par
 local BEAR_TRIES = 40       -- sitios al azar del suelo que se prueban por hipótesis nueva
@@ -954,7 +978,17 @@ HOLD.fixIn = function(b, wsum, wmean)
   for i = 1, N do
     if (PX[i] - b.x) ^ 2 + (PY[i] - b.y) ^ 2 < 4 * s2 and abs(PZ[i] - b.z) < 2 * b.sigZ + 6 then fit = fit + PW[i] end
   end
-  if fit >= wsum * BEAR_AGREE then return end
+  -- El filtro puede haber clonado una única hipótesis. A dos sigmas
+  -- todavía "encaja", pero ninguna partícula puede acercarse más. Con dos
+  -- medidas independientes y próximas recuperamos diversidad local.
+  local prev = HOLD.previousFix
+  HOLD.previousFix = b
+  if fit >= wsum * BEAR_AGREE then
+    if not (prev and b.sig <= 12 and prev.sig <= 12 and estX and core < 4
+        and b.at - prev.at >= 0.7 and b.at - prev.at < 3
+        and (prev.x-b.x)^2 + (prev.y-b.y)^2 < 36 and abs(prev.z-b.z) < 5
+        and ((estX-b.x)^2 + (estY-b.y)^2 > max(4, b.sig)^2 or abs(estZ-b.z) > 9)) then return end
+  end
   for _ = 1, floor(N * HOLD.fixInject) do
     for _ = 1, 20 do
       local px, py = b.x + gauss() * b.sig, b.y + gauss() * b.sig
@@ -965,7 +999,7 @@ HOLD.fixIn = function(b, wsum, wmean)
       end
       if h then
         local j = random(1, N)
-        PX[j], PY[j], PZ[j], PA[j], PH[j], PW[j] = px, py, h, a, random() * 2 * pi, wmean
+        PX[j], PY[j], PZ[j], PA[j], PH[j], PW[j], POFF[j] = px, py, h, a, random() * 2 * pi, wmean, 0
         PK[j] = PK[random(1, N)]
         break
       end
@@ -1026,6 +1060,20 @@ local function bearingWeights(sub)
     end
   end
   bearQ = {}
+end
+
+function HOLD.measure(sub, obs, moving, speed, dt)
+  -- Las barras anónimas pueden coincidir en salas distintas. Acumular
+  -- recorrido sin dirección, no tiempo parado. Una referencia identificada
+  -- o la brújula vuelven a limitar el error. El punto tenue se sigue viendo.
+  if #bearQ > 0 then
+    bearingWeights(sub)
+    HOLD.blind = 0
+  elseif obs and #obs > 0 and not lastAnon and mobs and mobs.n > 0 then
+    HOLD.blind = 0
+  elseif moving and not odoX then
+    HOLD.blind = min(100, HOLD.blind + speed * dt)
+  end
 end
 
 local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
@@ -1221,7 +1269,7 @@ local function stepFilter(dt, moving, speed, sub, obs, plates, falling, quiet)
       end
     end
   end
-  if #bearQ > 0 then bearingWeights(sub) end
+  HOLD.measure(sub, obs, moving, speed, dt)
   local tot, tot2 = 0, 0
   for i = 1, N do
     local w = PW[i]
@@ -1611,7 +1659,7 @@ local function tick(dt)
     end
     if not wasOut then wasOut = true end
     prevNear = {}
-    estX = nil
+    estX, bearQ, HOLD.previousFix, HOLD.height = nil, {}, nil, nil
     status = T("motor_out")
     return
   elseif wasOut then
@@ -1648,6 +1696,7 @@ local function tick(dt)
       odoX, odoY = 0, 0
     end
     if odoX then
+      HOLD.advanceX, HOLD.advanceY = HOLD.advanceX + odoX, HOLD.advanceY + odoY
       odoSumX, odoSumY, odoSeen = odoSumX + odoX, odoSumY + odoY, true
     end
   end
@@ -1722,7 +1771,13 @@ function M.AnchorBoss(enc)
   local pts = {}
   for _, b in ipairs(data.bosses) do
     if b[1] == enc then
-      for _, p in ipairs(b[5] or {}) do pts[#pts + 1] = p end
+      local at = b[5]
+      if (mapID == 2981 or mapID == 3052) and ns.Bosses and ns.Bosses.List then
+        for _, mark in ipairs(ns.Bosses.List(mapID)) do
+          if mark.enc == enc then at = mark.at break end
+        end
+      end
+      for _, p in ipairs(at or {}) do pts[#pts + 1] = p end
       local path = b[6]
       if type(path) == "table" then
         for k = 1, #path - 2, 3 do pts[#pts + 1] = { path[k], path[k + 1], path[k + 2] } end
@@ -1730,6 +1785,7 @@ function M.AnchorBoss(enc)
     end
   end
   if #pts == 0 then return false end
+  HOLD.blind = 0
   local s2 = 2 * BOSS_SIGMA * BOSS_SIGMA
   for i = 1, N do
     local bd
@@ -1769,7 +1825,14 @@ end
 ---------------------------------------------------------------------------
 function M.Has(id) return ns.MotorData and ns.MotorData[id] and true or false end
 
--- fresh: acabas de entrar por la puerta (empieza en la llegada); si no, en toda la subzona
+function HOLD.resetMotion()
+  HOLD.height, HOLD.floorSince, HOLD.blind = nil, 0, 0
+  lastAnon, lastPlates = nil, nil
+  bearQ, HOLD.previousFix, hintPlates, lastSpeed, lastError = {}, nil, false, 0, nil
+  odoSumX, odoSumY, odoSeen, odoX, odoY = 0, 0, false, nil, nil
+end
+
+-- fresh: por la puerta se empieza en la llegada, al recargar en toda la subzona.
 function M.Start(id, fresh)
   local D = ns.MotorData and ns.MotorData[id]
   if not D then return false end
@@ -1807,6 +1870,7 @@ function M.Start(id, fresh)
     spreadAll(knownName[sub] and sub or nil)
   end
   estX, estY, estZ, spread, share = nil, nil, nil, nil, nil
+  HOLD.resetMotion()
   lostT, odoAt, HOLD.lostAt, HOLD.since = 0, -1e9, -1e9, nil
   estimate()
   dispX, dispY, dispT, dirX, dirY, heading = nil, nil, nil, 0, 0, nil
@@ -1834,7 +1898,8 @@ function M.IsRunning() return running end
 -- una posición buena de otra fuente (el localizador por distancias): todas las hipótesis allí
 function M.Anchor(x, y, z, sigma)
   if not map or not running or wasOut or outdoors() then return end
-  if estX and spread and spread < 2 * (sigma or 5) + 10 and (estX - x) ^ 2 + (estY - y) ^ 2 < (2 * (sigma or 5) + 10) ^ 2 then return end
+  HOLD.blind, HOLD.previousFix = 0, nil
+  if estX and abs(estZ - (z or estZ)) < 7 and spread and spread < 2 * (sigma or 5) + 10 and (estX - x) ^ 2 + (estY - y) ^ 2 < (2 * (sigma or 5) + 10) ^ 2 then return end
   seedAround({ x, y, z or estZ or 0 }, max(sigma or 5, 3))
   estimate()
 end
@@ -1842,20 +1907,28 @@ end
 function M.Get()
   if not running or not estX then return nil end
   local now = GetTime()
-  -- buena si el grupo más denso reúne más de la mitad del peso (en la simulación: el 83 % del
-  -- tiempo, con 10 yd de mediana); el error que se da mezcla su radio con lo que queda fuera
+  -- El radio interno y las hipótesis rivales dan una incertidumbre aproximada.
+  if now - HOLD.lastEstimate > 2 then status = T("motor_calc"); return nil end
+  local sigma = max(3, sqrt(HOLD.radius^2 + max(0, 1 - (share or 0)) * spread * spread))
+  sigma = max(sigma, HOLD.blind * 0.6)
+  local recent = HOLD.previousFix
+  if recent and now - recent.at < 2 then
+    local gap = sqrt((estX-recent.x)^2 + (estY-recent.y)^2)
+    sigma = max(sigma, min(recent.sig, 10) * 0.6, gap - lastSpeed * (now - recent.at) - recent.sig)
+  end
   local fixed = (share or 0) > FIX_SHARE and rival < FIX_RIVAL and now - stableSince >= FIX_STABLE
-  local sigma = sqrt(core * core + (1 - (share or 0)) * spread * spread)
+    and not HOLD.competingFloor and now - HOLD.floorSince >= 1 and sigma <= 25
+  local x, y = estX + HOLD.advanceX, estY + HOLD.advanceY
   local m = (ns.Locator and ns.Locator.SmoothFactor and ns.Locator.SmoothFactor()) or 1
   local gap = dispT and min(now - dispT, 0.5) or 0
   if dispX and gap <= 0 then
     -- otra lectura en el mismo fotograma (minimapa, mapa, atlas...): lo mismo, sin tocar nada
-  elseif not dispX or (estX - dispX) ^ 2 + (estY - dispY) ^ 2 > SNAP2 then
-    dispX, dispY = estX, estY
+  elseif not dispX or now-dispT > 1.5 or (x - dispX) ^ 2 + (y - dispY) ^ 2 > SNAP2 then
+    dispX, dispY, dirX, dirY = x, y, 0, 0
   else
     local k = 1 - exp(-gap / (SMOOTH * m))
     local ox, oy = dispX, dispY
-    dispX, dispY = dispX + (estX - dispX) * k, dispY + (estY - dispY) * k
+    dispX, dispY = dispX + (x - dispX) * k, dispY + (y - dispY) * k
     local kd = 1 - exp(-gap / SMOOTH_DIR)
     dirX = dirX + ((dispX - ox) / gap - dirX) * kd
     dirY = dirY + ((dispY - oy) / gap - dirY) * kd
@@ -1869,13 +1942,17 @@ function M.Get()
     heading = atan2(-dirX, -dirY)
   end
   if wasOut then status = T("motor_out")
+  elseif HOLD.competingFloor then status = T("floor_uncertain")
   elseif hintPlates then status = T("motor_plates")
   elseif fixed then status = T("motor_fixed", floor(sigma + 0.5))
   else status = T("motor_calc") end
-  return dispX, dispY, estZ, heading, sigma, fixed, lastSpeed
+  return dispX, dispY, HOLD.height, heading, sigma, fixed, lastSpeed
 end
 
-function M.Status() return status end
+function M.Status()
+  if running and estX then M.Get() end
+  return status
+end
 
 function M.Debug()
   local alive, n = 0, 0

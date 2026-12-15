@@ -1,9 +1,8 @@
 -- Dungeon Maps · Localizador
 --
--- Dentro de instancias el juego no da coordenadas, pero el sistema de navegación sí
--- informa de la distancia al objetivo que sigues. Seguimos por turnos puntos de vuelo
--- cuya posición conocemos (Data\Anchors.lua) y fusionamos esas distancias con un
--- filtro de Kalman extendido. Estado: X, Y, Z (yardas de mundo) y velocidad VX, VY.
+-- Coordenadas del cliente si están disponibles. Si faltan, se combinan las
+-- distancias 3D a puntos de vuelo mediante un filtro de Kalman extendido.
+-- Si no se pueden medir, siguen la cámara, la marcha y el suelo de Motor.lua.
 
 local _, ns = ...
 local Call, IsSecret = ns.Call, ns.IsSecret
@@ -19,7 +18,7 @@ local SETTLE = 0.12         -- s de espera tras cambiar de ancla
 local TIMEOUT = 0.9         -- s sin lectura válida = fallo
 local TIMEOUT_ZERO = 0.3    -- s si el juego devuelve 0 (ancla sin ruta)
 local DEAD_AFTER = 2        -- fallos seguidos sin ninguna lectura buena = ancla muerta
-local Z_PULL = 0.35         -- fuerza con la que la altura se ajusta a las salas bajo tus pies
+local FLOOR_REACH = 4       -- tolerancia de altura cerca del suelo, en yardas
 local R_RANGE = 1.5 ^ 2     -- varianza de la medida (yd²)
 local Q_ACCEL = 40          -- ruido de aceleración horizontal (yd²/s³)
 local Q_Z = 6               -- deriva vertical (yd²/s)
@@ -67,6 +66,9 @@ local lastAnchorAt = 0       -- última vez que se pasó una posición buena al 
 local anchorsOff = false     -- sin distancias en este cliente: solo el motor propio
 local continentScore = {}    -- éxitos - fallos por continente de las anclas
 local compass = false        -- la brújula (Brujula.lua) lleva el seguimiento mientras manda el motor
+local plan, nativeX, nativeY, nativeZ
+local probeAt, tryUntil, retryAt = 0, 0, 0
+local RANGE_TTL = 1.5
 local motorRules             -- (más abajo) ¿manda el motor propio?
 
 local driver = CreateFrame("Frame")
@@ -213,15 +215,19 @@ local function rememberTracking()
   st.quest = Call(T.GetSuperTrackedQuestID)
   st.waypoint = Call(T.IsSuperTrackingUserWaypoint)
   local kind, id = Call(T.GetSuperTrackedMapPin)
-  if kind and id and not (kind == PIN_TYPE and byId[id]) then st.pinKind, st.pinId = kind, id end
+  if kind and id then st.pinKind, st.pinId = kind, id end
   return st
 end
 
 local function restoreTracking(st)
   local T = C_SuperTrack
   local kind, id = Call(T.GetSuperTrackedMapPin)
-  if kind == PIN_TYPE and id and byId[id] then pcall(T.ClearSuperTrackedMapPin) end
+  if kind == PIN_TYPE and id and byId[id] then
+    if compass and ns.Brujula.Shared() then return end
+    pcall(T.ClearSuperTrackedMapPin)
+  end
   if not st then return end
+  if kind and id and not (kind == PIN_TYPE and byId[id]) then return end
   if st.pinKind then
     pcall(T.SetSuperTrackedMapPin, st.pinKind, st.pinId)
   elseif st.waypoint then
@@ -301,24 +307,29 @@ local function pointInQuad(px, py, r)
   return inside
 end
 
+-- Una sala que se proyecta encima del jugador puede pertenecer a otra planta.
+-- Ajustar solo la salida y nunca realimentar el filtro con la sala elegida.
+local shownZ
 local function snapHeight()
-  if not roomsMap or updates < MIN_UPDATES then return end
+  shownZ = s[3]
+  if updates < MIN_UPDATES or sigmaH() > FIX_SIGMA or Call(IsFalling) or Call(IsSwimming) then return end
   local x, y = ns.WorldToScreen(s[1], s[2])
   local z, bestD, target = s[3], nil, nil
+  local Mo = ns.Motor
+  local ground = Mo and Mo.FloorAt and Mo.FloorAt(x, y, z, FLOOR_REACH, FLOOR_REACH)
+  if ground then shownZ = ground; return end
+  if not roomsMap then return end
   for _, r in ipairs(roomsMap) do
     if pointInQuad(x, y, r) then
       local lo, hi = r[9], r[10]
       local d = (z < lo and lo - z) or (z > hi and z - hi) or 0
       if not bestD or d < bestD then
         bestD = d
-        target = (z < lo and lo + 2) or (z > hi and hi - 2) or z
+        target = max(lo, min(z, hi))
       end
     end
   end
-  if bestD and bestD > 0 then
-    s[3] = s[3] + (target - s[3]) * Z_PULL
-    P[3][3] = math.min(P[3][3], 30 * 30)
-  end
+  if bestD and bestD <= FLOOR_REACH then shownZ = target end
 end
 
 -- ¿El juego está siguiendo nuestro pin? (si el jugador sigue otra cosa, cedemos)
@@ -334,21 +345,25 @@ local function step(now)
   local elapsed = now - switchAt
   if elapsed < SETTLE then return end
 
-  if elapsed > 0.3 and not trackingIsOurs() then
+  if not trackingIsOurs() then
+    if elapsed < 0.3 then return end
     status, paused = T("paused_other"), true
-    if elapsed > 3 then trackAnchor(current, now) end
+    if elapsed > 3 then
+      saved = rememberTracking()
+      trackAnchor(current, now)
+    end
     return
   end
 
   paused = false
-  local ok, raw = pcall(C_Navigation.GetDistance)
+  local ok, raw = pcall(C_Navigation and C_Navigation.GetDistance)
   if not ok then blockedUntil = now + 1; return end
   if IsSecret(raw) then
     status, paused = T("paused_secret"), true
     blockedUntil = now + 2
     return
   end
-  if type(raw) ~= "number" or raw <= 0 then
+  if type(raw) ~= "number" or not (raw > 0 and raw < 100000) then
     if elapsed > ((raw == 0) and TIMEOUT_ZERO or TIMEOUT) then
       current.miss = current.miss + 1
       if current.good == 0 and current.miss >= DEAD_AFTER then replaceDead(current) end
@@ -384,6 +399,16 @@ local function step(now)
     return
   end
 
+  -- Las distancias a un pin anterior, o las de una misión, pueden ser positivas
+  -- sin corresponder al mapa. La desigualdad triangular da un límite conservador.
+  local b = plan.bounds
+  local cx, cy = ns.ScreenToWorld((b[1]+b[3])/2, (b[2]+b[4])/2)
+  local radius = sqrt((b[3]-b[1])^2 + (b[4]-b[2])^2) / 2 + 40
+  local flat = sqrt((current.x-cx)^2 + (current.y-cy)^2)
+  if raw < flat - radius or raw > flat + radius + abs(current.z - (plan.zmid or 0)) + 500 then
+    nextAnchor(now)
+    return
+  end
   predict(now)
   if not moving and not Call(IsFalling) then zeroVelocity() end
   if update(current, raw) then
@@ -391,6 +416,14 @@ local function step(now)
     if current.good == 0 then continentScore[current.c] = (continentScore[current.c] or 0) + 1 end
     current.good, current.miss = current.good + 1, 0
     snapHeight()
+    if updates >= MIN_UPDATES and sigmaH() <= FIX_SIGMA and ns.Motor and ns.Motor.IsRunning()
+        and now - lastAnchorAt > 2 then
+      local x, y = ns.WorldToScreen(s[1], s[2])
+      if ns.ValidPoint(plan, x, y, s[3]) then
+        ns.Motor.Anchor(x, y, shownZ, sigmaH())
+        lastAnchorAt = now
+      end
+    end
   elseif rejects >= REJECTS_TO_RESET then
     resetFilter(s[1], s[2], s[3], 80)
   end
@@ -420,28 +453,97 @@ local function mapExposed()
   return not (W and W.Covering and W.Covering())
 end
 
+-- Mientras la brújula lleva el pin no se lo quitamos para sondear. Solo si
+-- una lectura del pin que acaba de verificar es legible probamos la rotación.
+function L.Probe(now)
+  if anchorsOff or now < probeAt then return end
+  probeAt = now + 1
+  local d = Call(C_Navigation and C_Navigation.GetDistance)
+  if type(d) == "number" and d > 0 and d < 100000 then
+    tryUntil, probeAt = now + 2, now + 8
+    current, previous = nil, nil
+  end
+end
+
+local function releasePins()
+  if saved then restoreTracking(saved); saved = nil; setMarkerHidden(false) end
+  current, previous = nil, nil
+  if compass then ns.Brujula.Lost() end
+end
+
+local function acquirePins()
+  if not saved and (compass or not anchorsOff) then
+    saved = rememberTracking()
+    setMarkerHidden(true)
+  end
+end
+
+local function updateNative(now)
+  local was = nativeX
+  nativeX, nativeY, nativeZ = ns.UnitPoint("player", mapID, plan)
+  if nativeX then
+    if not was then
+      releasePins()
+      dispX, dispT, dispH, heading = nil, nil, nil, nil
+    end
+    paused, holding = false, false
+    lastGoodAt, updates, retryAt = nil, 0, 0
+    if ns.Motor and ns.Motor.IsRunning() and (not was or now - lastAnchorAt >= 1) then
+      ns.Motor.Anchor(nativeX, nativeY, nativeZ, 1)
+      lastAnchorAt = now
+    end
+    return true
+  elseif was then
+    if P then
+      local b = plan.bounds
+      resetFilter(-(b[2]+b[4])/2, -(b[1]+b[3])/2, plan.zmid or 0, max(b[3]-b[1],b[4]-b[2])/2+50)
+    end
+    distStart, blockedUntil, tryUntil = now, 0, 0
+    status = T("searching")
+  end
+end
+
 driver:SetScript("OnUpdate", function()
+  if not running then return end
   local now = GetTime()
+  if updateNative(now) then return end
+  if anchorsOff and not compass then
+    if not (ns.Motor and ns.Motor.IsRunning()) then status = T("motor_none") end
+    return
+  end
+  if now < retryAt then return end
+  if retryAt > 0 then
+    retryAt, distStart = 0, now
+    local b = plan.bounds
+    active, pool = chooseAnchors(-(b[2]+b[4])/2, -(b[1]+b[3])/2)
+    idx, continentScore = 0, {}
+  end
   if mapExposed() then
     if not holding then
       holding = true
-      restoreTracking(saved)
-      setMarkerHidden(false)
-      current, previous = nil, nil
-      if compass then ns.Brujula.Lost() end
+      releasePins()
     end
     status, paused = T("paused_map"), true
     return
   elseif holding then
     holding = false
-    saved = rememberTracking()        -- por si mientras tanto elegiste seguir otra cosa
-    setMarkerHidden(true)
+    distStart = now
     paused = false
     status = T("searching")
   end
-  if now < blockedUntil then return end
+  acquirePins()
+  if lastGoodAt and now - lastGoodAt > RANGE_TTL then
+    -- No reaprovechar la confianza ni la velocidad de una rotación interrumpida.
+    local b = plan.bounds
+    local cx, cy = ns.ScreenToWorld((b[1]+b[3])/2, (b[2]+b[4])/2)
+    resetFilter(cx, cy, plan.zmid or 0, max(b[3]-b[1], b[4]-b[2])/2 + 50)
+    lastGoodAt, distStart, current, previous, dispX = nil, now, nil, nil, nil
+    status, paused = T("searching"), false
+  end
   -- sin distancias manda el motor propio: el seguimiento lo lleva la brújula (rumbo y líneas)
-  if compass and motorRules() then
+  if compass and not lastGoodAt and now >= tryUntil then
+    if current then current, previous = nil, nil; ns.Brujula.Lost() end
+    if now < blockedUntil then return end
     local ok, err = pcall(ns.Brujula.Step, now)
     if not ok then
       blockedUntil = now + 1
@@ -452,12 +554,10 @@ driver:SetScript("OnUpdate", function()
   -- sin brújula y sin una sola distancia en GIVE_UP s: el juego no las da (dentro de las instancias,
   -- desde el parche de diciembre). Se devuelve lo que seguías y el marcador del juego en vez de ir
   -- cambiando de punto de vuelo para nada; el motor, si la instancia tiene sus datos, sigue solo.
-  if not lastGoodAt and now - distStart > GIVE_UP then
-    restoreTracking(saved)
-    saved = nil
-    setMarkerHidden(false)
-    current, previous = nil, nil
-    driver:Hide()
+  if now < blockedUntil then return end
+  if not compass and not lastGoodAt and now - distStart > GIVE_UP then
+    releasePins()
+    retryAt, distStart = now + 30, now + 30
     status, paused = (ns.Motor and ns.Motor.IsRunning() and T("motor_calc")) or T("motor_none"), false
     return
   end
@@ -485,33 +585,34 @@ function L.Floor(z, fixed)
 end
 
 function L.Start(id, map)
-  if not map then floorZ = nil return false end
+  if not map then L.Stop(); return false end
   if running and mapID == id then return true end
   floorZ = nil
   if running then L.Stop() end
+  plan = map
+  blockedUntil, probeAt, tryUntil, retryAt = 0, 0, 0, 0
+  active, pool, byId = {}, {}, {}
+  current, previous, heading, dispH, dispX, dispT = nil, nil, nil, nil, nil, nil
   local Mo = ns.Motor
   local motorOn = Mo and Mo.Start(id)
   local b = map.bounds
   local cx, cy = ns.ScreenToWorld((b[1] + b[3]) / 2, (b[2] + b[4]) / 2)
   local Bj = ns.Brujula
-  compass = motorOn and Bj and Bj.Usable() and true or false
-  if compass then Bj.Start(cx, cy, map.zmid or 0) end
+  compass = Bj and Bj.Usable() and true or false
+  if compass then Bj.Start(cx, cy, map.zmid or 0, not motorOn) end
   -- en el registro: si la brújula está cargada y si arranca (un archivo nuevo del addon solo
   -- entra al abrir el juego)
   if motorOn and Mo.LogLine then Mo.LogLine(("BS;%s;%s"):format(Bj and "1" or "0", compass and "1" or "0")) end
   if not L.Available() then
-    -- sin distancias: solo el motor propio (si esta instancia tiene sus datos), con la brújula
-    if not motorOn then return false end
+    if not motorOn and not compass and not UnitPosition then return false end
     anchorsOff = true
     running, mapID, P, updates, lastGoodAt = true, id, nil, 0, nil
     status, paused = T("motor_calc"), false
     if compass then
-      byId = {}
       for _, n in ipairs(ns.Anchors) do byId[n[1]] = true end
-      saved = rememberTracking()
-      setMarkerHidden(true)
-      driver:Show()
     end
+    if not updateNative(GetTime()) and not mapExposed() then acquirePins() end
+    driver:Show()
     return true
   end
   anchorsOff = false
@@ -525,13 +626,12 @@ function L.Start(id, map)
   for _, a in ipairs(pool) do byId[a.id] = true end
   roomsMap = map.rooms
   continentScore = {}
-  saved = rememberTracking()
-  setMarkerHidden(true)
   running, mapID, idx, current, previous = true, id, 0, nil, nil
   status, paused = T("searching"), false
   heading = nil
   dispX, dispY, dispH, dispT = nil, nil, nil, nil
   dispVX, dispVY, dirX, dirY = 0, 0, 0, 0
+  if not updateNative(GetTime()) and not mapExposed() then acquirePins() end
   driver:Show()
   return true
 end
@@ -542,16 +642,15 @@ function L.Stop()
   holding = false
   -- al salir de la instancia, el suelo descodificado del motor se suelta (Naxxramas pasa de 190 000 casillas)
   if ns.Motor then (ns.Motor.Release or ns.Motor.Stop)() end
-  if compass then ns.Brujula.Stop() end
   driver:Hide()
-  if anchorsOff and not compass then anchorsOff = false; status = T("stopped"); return end
+  releasePins()
+  if compass then ns.Brujula.Stop() end
   anchorsOff, compass = false, false
-  restoreTracking(saved)
-  saved = nil
-  setMarkerHidden(false)
+  floorZ, plan, nativeX, nativeY, nativeZ, lastGoodAt = nil, nil, nil, nil, nil, nil
   status, paused = T("stopped"), false
 end
 
+function L.MapID() return mapID end
 function L.IsRunning() return running end
 
 -- Suavidad elegida (db.smoothing): multiplica las constantes de tiempo, del 50 al 200 %
@@ -565,14 +664,24 @@ end
 -- las mazmorras el juego ya no las da) y la instancia tiene sus datos.
 motorRules = function()
   local Mo = ns.Motor
-  if not (Mo and Mo.IsRunning()) then return false end
-  return anchorsOff or not lastGoodAt or GetTime() - lastGoodAt > 5
+  if not running or nativeX or not (compass or (Mo and Mo.IsRunning())) then return false end
+  return anchorsOff or not lastGoodAt or GetTime() - lastGoodAt > RANGE_TTL
+    or updates < MIN_UPDATES or sigmaH() > FIX_SIGMA or not ns.ValidPoint(plan, -s[2], -s[1], s[3])
 end
 L.UsingMotor = motorRules
 
 function L.Get()
   if not running then return nil end
-  if motorRules() then return ns.Motor.Get() end
+  if nativeX then
+    return nativeX, nativeY, nativeZ, Call(GetPlayerFacing), 0, true, Call(GetUnitSpeed, "player") or 0
+  end
+  if motorRules() then
+    local source = (ns.Motor and ns.Motor.IsRunning()) and ns.Motor.Get or ns.Brujula.Position
+    local x,y,z,h,sig,fixed,speed = source()
+    if ns.ValidPoint(plan,x,y,z) then return x,y,z,h,sig,fixed,speed end
+    return nil
+  end
+  if not lastGoodAt or GetTime() - lastGoodAt > RANGE_TTL then return nil end
   if not P or updates == 0 then return nil end
   local now = GetTime()
   local dt = lastPredict and min(now - lastPredict, 0.5) or 0
@@ -580,12 +689,7 @@ function L.Get()
   local sig = sigmaH()
   local speed = sqrt(s[4] * s[4] + s[5] * s[5])
   local fixed = updates >= MIN_UPDATES and sig <= FIX_SIGMA
-  -- una posición buena por distancias recoloca al motor propio (por si luego dejan de llegar)
-  if fixed and ns.Motor and ns.Motor.IsRunning() and now - lastAnchorAt > 2 then
-    lastAnchorAt = now
-    local ax, ay = ns.WorldToScreen(s[1], s[2])
-    ns.Motor.Anchor(ax, ay, s[3], sig)
-  end
+  if not ns.ValidPoint(plan, -Y, -X, s[3]) then return nil end
   if paused then -- conserva el aviso de pausa
   elseif fixed then status = T("precision", math.floor(sig + 0.5))
   elseif updates > 0 then status = T("refining") end
@@ -631,13 +735,31 @@ function L.Get()
     end
   end
   dispT = now
-  return dispX, dispY, s[3], dispH, sig, fixed, speed
+  return dispX, dispY, shownZ, dispH, sig, fixed, speed
 end
 
 function L.Status()
+  if nativeX then return T("native_position") end
+  if holding then return T("paused_map") end
+  if running and not paused and lastGoodAt and not motorRules() then
+    if updates >= MIN_UPDATES and sigmaH() <= FIX_SIGMA then
+      return T("precision", math.floor(sigmaH() + 0.5))
+    end
+    return T("refining")
+  end
   if running and motorRules() then
-    local st = ns.Motor.Status()
-    if compass and ns.Brujula.Working() then st = st .. " · " .. T("compass_tag") end
+    local st
+    if ns.Motor and ns.Motor.IsRunning() then
+      st = ns.Motor.Status()
+    else
+      local _, _, _, _, sig, fixed = L.Get()
+      st = fixed and T("precision", math.floor(sig+0.5)) or T("searching")
+    end
+    if compass then
+      local hint = ns.Brujula.Hint()
+      if hint then st = st .. " · " .. hint
+      elseif ns.Brujula.Working() then st = st .. " · " .. T("compass_tag") end
+    end
     return st
   end
   return status

@@ -1,5 +1,5 @@
 -- Dungeon Maps: límites en el mundo de los mapas de zona (generado por tools/find_entrances.py; no se toca a mano).
--- Fuente: Map.db2, UiMapAssignment.db2 y UiMap.db2 de la build wowf 1.60.1.71346.
+-- Fuente: Map.db2, UiMapAssignment.db2 y UiMap.db2 de la build wowf 1.60.1.71427.
 -- WorldBounds[uiMap] = { continente, arriba, izquierda, abajo, derecha }:
 --   wx = arriba + (abajo - arriba) * v ; wy = izquierda + (derecha - izquierda) * u
 
